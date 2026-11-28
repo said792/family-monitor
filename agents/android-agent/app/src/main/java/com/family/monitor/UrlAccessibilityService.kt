@@ -19,9 +19,13 @@ import org.json.JSONObject
  *  4) إذا كان رابط بحث (google/bing/...) نستخرج كلمة البحث من المعامل q ونحفظ الرابط معًا.
  *
  * آلية عمل واتساب (الصادرة):
- *  1) أثناء الكتابة نحفظ نص حقل الكتابة (TYPE_VIEW_TEXT_CHANGED).
- *  2) عند الضغط على زر «إرسال» (TYPE_VIEW_CLICKED ووصفه يحتوي إرسال/send)
- *     نسجل الرسالة كحدث صادر مع اسم المحادثة إن أمكن قراءته من شريط العنوان.
+ *  1) أثناء الكتابة نحفظ نص حقل الكتابة (TYPE_VIEW_TEXT_CHANGED)، ولا نمسحه أبدًا
+ *     عندما يفرّغ واتساب الحقل — فالفراغ بعد نص حديث هو بحد ذاته إشارة إرسال.
+ *  2) إشارتا إرسال تعملان معًا:
+ *     (أ) الضغط على زر «إرسال» (TYPE_VIEW_CLICKED ووصفه يحتوي إرسال/send).
+ *     (ب) فراغ حقل الكتابة المفاجئ خلال 5 ثوانٍ من آخر نص — لأن واتساب يفرّغ الحقل
+ *         لحظة الإرسال، وقد يصل حدث التفريغ قبل حدث النقر أو يتعذر تعرف الزر في بعض النسخ.
+ *  3) كلتا الإشارتين تسجلان الرسالة بنفس النص واسم المحادثة، مع منع تكرار قصير.
  */
 class UrlAccessibilityService : AccessibilityService() {
 
@@ -52,7 +56,10 @@ class UrlAccessibilityService : AccessibilityService() {
         private var lastAt = 0L
 
         // حالة الصادرة
+        /** آخر نص غير فارغ لحقل الكتابة — لا يُصفَّر أبدًا بحدث تفريغ الحقل بعد الإرسال */
         private var composingText = ""
+        /** آخر لحظة كان فيها حقل الكتابة بنص (لنافذة إشارة الفراغ = إرسال) */
+        private var lastComposingAt = 0L
         private var lastSentText = ""
         private var lastSentAt = 0L
         private var lastChatName = ""
@@ -102,37 +109,29 @@ class UrlAccessibilityService : AccessibilityService() {
 
                 // source.text عادةً يحتوي النص الكامل للحقل، وليس الجزء الذي تغيّر فقط.
                 val txt = src?.text?.toString() ?: event.text?.joinToString("") ?: ""
-                if (txt.length <= 10_000) composingText = txt
+                if (txt.isBlank()) {
+                    // واتساب يفرّغ حقل الكتابة لحظة الإرسال — الفراغ بعد نص حديث = إشارة إرسال.
+                    // مهم: لا نمسح composingText هنا؛ فمسحه هو ما كان يُفقد نص الرسالة سابقًا.
+                    maybeRecordClearedComposer(pkg)
+                    return
+                }
+                if (txt.length <= 10_000) {
+                    composingText = txt
+                    lastComposingAt = System.currentTimeMillis()
+                }
             }
 
             AccessibilityEvent.TYPE_VIEW_CLICKED -> {
                 if (!isWhatsAppSendAction(event)) return
 
                 // نقرأ الحقل من الشاشة أيضًا؛ بعض إصدارات واتساب لا ترسل النص في event.source.
+                // وقد يكون الحقل قد فرُغ بالفعل قبل وصول هذا الحدث — عندها نستخدم آخر نص محفوظ.
                 val visibleText = readWhatsAppComposerText()
                 val text = (visibleText.ifBlank { composingText }).trim()
-                if (text.isEmpty()) {
-                    composingText = ""
-                    return
-                }
-
-                // بعض الإصدارات تطلق أكثر من حدث لنقرة الإرسال الواحدة.
-                val now = System.currentTimeMillis()
-                if (text == lastSentText && now - lastSentAt < 900L) return
-                lastSentText = text
-                lastSentAt = now
+                if (text.isEmpty()) return
 
                 readChatName().takeIf { it.isNotBlank() }?.let { lastChatName = it }
-
-                val json = JSONObject()
-                    .put("type", "WHATSAPP")
-                    .put("direction", "OUTGOING")
-                    .put("title", lastChatName.ifBlank { "محادثة غير محددة" })
-                    .put("app", whatsAppName(pkg))
-                    .put("packageName", pkg)
-                    .put("meta", JSONObject().put("text", text))
-                EventStore.addEvent(applicationContext, json)
-                composingText = ""
+                recordOutgoing(pkg, text)
             }
 
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
@@ -140,6 +139,39 @@ class UrlAccessibilityService : AccessibilityService() {
                 composingText = ""
             }
         }
+    }
+
+    /**
+     * إشارة إرسال بديلة: فراغ حقل الكتابة المفاجئ خلال 5 ثوانٍ من آخر نص.
+     * تغطي الإصدارات التي تفرّغ الحقل قبل وصول حدث النقر، أو التي تغيّر شكل زر
+     * الإرسال فلا نتعرف عليه. المسح اليدوي الكامل للنص خلال 5 ثوانٍ نادر جدًا.
+     */
+    private fun maybeRecordClearedComposer(pkg: String) {
+        if (composingText.isBlank()) return
+        if (lastChatName.isBlank()) return
+        if (System.currentTimeMillis() - lastComposingAt > 5_000L) return
+        recordOutgoing(pkg, composingText)
+    }
+
+    /** تسجيل رسالة صادرة واحدة، مع منع تكرار إشارتي النقر والفراغ لنفس الرسالة */
+    private fun recordOutgoing(pkg: String, text: String) {
+        val t = text.trim()
+        if (t.isEmpty()) return
+        val now = System.currentTimeMillis()
+        // الإشارتان (نقر + فراغ) تولّدان لنفس الرسالة خلال أجزاء من الثانية
+        if (t == lastSentText && now - lastSentAt < 2_500L) return
+        lastSentText = t
+        lastSentAt = now
+        composingText = "" // استُهلك النص؛ أي إشارة فراغ تالية لنفس الرسالة تُرفض بالفوق
+
+        val json = JSONObject()
+            .put("type", "WHATSAPP")
+            .put("direction", "OUTGOING")
+            .put("title", lastChatName.ifBlank { "محادثة غير محددة" })
+            .put("app", whatsAppName(pkg))
+            .put("packageName", pkg)
+            .put("meta", JSONObject().put("text", t))
+        EventStore.addEvent(applicationContext, json)
     }
 
     /**
