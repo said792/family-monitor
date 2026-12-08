@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import {
   Search, Globe, Phone, Grid3X3, EyeOff, ArrowDownLeft, ArrowUpRight, PhoneMissed,
   MessageCircle, Loader2, RefreshCw, ChevronDown, List, MessagesSquare, Trash2,
-  Send, Video, Copy, Check,
+  Send, Video,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -17,9 +17,6 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import {
-  Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
-} from "@/components/ui/dialog";
 import {
   formatClock,
   formatDateTime,
@@ -81,8 +78,12 @@ const ICON_STYLES: Record<string, string> = {
   MEDIA: "bg-fuchsia-100 text-fuchsia-700",
 };
 
+// أولوية لون المجلد عند دمج أكثر من نوع (واتساب ثم ماسنجر ثم المكالمات ثم ...)
 const TYPE_PRIORITY = ["WHATSAPP", "MESSENGER", "CALL", "APP", "MEDIA", "SEARCH_BROWSER", "SEARCH", "BROWSER"];
 
+// ---------- أدوات مساعدة ----------
+
+/** قراءة نص الرسالة واسم المرسل من حقل meta لأحداث واتساب */
 function whatsMeta(meta: string | null): { text?: string; sender?: string; group?: boolean } {
   if (!meta) return {};
   try {
@@ -97,6 +98,7 @@ function whatsMeta(meta: string | null): { text?: string; sender?: string; group
   }
 }
 
+/** اسم صاحب الرقم من meta أحداث المكالمات (يضيفه التطبيق من جهات الاتصال) */
 function callMetaName(meta: string | null): string {
   if (!meta) return "";
   try {
@@ -107,6 +109,7 @@ function callMetaName(meta: string | null): string {
   }
 }
 
+/** ملكية الموقع من الرابط (لتجميع البحث والتصفح) */
 function domainOf(url: string | null): string {
   if (!url) return "";
   try {
@@ -116,12 +119,14 @@ function domainOf(url: string | null): string {
   }
 }
 
+/** سلسلة الأرقام المميزة للاسم — لمطابقة الرقم مع اسم جهة الاتصال */
 function identityOf(label: string): string {
   const l = label.trim().toLowerCase();
   const digits = l.match(/\d{7,}/);
   return digits ? digits[0] : l;
 }
 
+/** السطر الثاني من كل صف: تفاصيل الحدث */
 function detailText(ev: EventRow): string {
   if (ev.type === "CALL") {
     const dir =
@@ -131,15 +136,16 @@ function detailText(ev: EventRow): string {
   if (ev.type === "WHATSAPP" || ev.type === "MESSENGER") {
     const m = whatsMeta(ev.meta);
     const body = m.text ?? "";
-    if (!body) return "بدون نص محفوظ — سجل قديم";
+    // سجلات قديمة حُفظت قبل إصلاح حقل meta: نصها غير قابل للاستعادة — نوضح ذلك بدل فراغ
+    if (!body) return "بدون نص محفوظ — سجل قديم من قبل إصلاح الحفظ (الرسائل الجديدة تظهر نصها)";
     if (m.group && m.sender && ev.title && m.sender !== ev.title) return `${m.sender}: ${body}`;
     return body;
   }
   if (ev.type === "MEDIA") return ev.app ? `مشاهدة — ${ev.app}` : "مشاهدة";
-  if (ev.type === "SEARCH" && !ev.url) return ev.app ? `بحث داخل تطبيق ${ev.app}` : "بحث داخل تطبيق";
   return ev.url ? prettyUrl(ev.url) : ev.packageName ?? ev.app ?? "";
 }
 
+/** مفتاح واسم المجموعة التي ينتمي إليها الحدث */
 function groupOf(ev: EventRow): { key: string; type: string; label: string; phone?: string } {
   switch (ev.type) {
     case "WHATSAPP":
@@ -161,6 +167,7 @@ function groupOf(ev: EventRow): { key: string; type: string; label: string; phon
         label: ev.title || "محتوى غير معروف",
       };
     case "CALL": {
+      // الاسم أولاً (من العنوان أو meta) والرقم يظهر بجانبه في رأس المجلد
       const name = callMetaName(ev.meta) || ev.title || "";
       const label = name || ev.phone || "رقم غير معروف";
       return { key: `CALL|${ev.deviceId}|${label}`, type: "CALL", label, phone: ev.phone ?? undefined };
@@ -174,6 +181,7 @@ function groupOf(ev: EventRow): { key: string; type: string; label: string; phon
     case "SEARCH":
     case "BROWSER": {
       const d = domainOf(ev.url);
+      // بحث مكتوب كنص (بدون رابط) يجمع كله في محادثة «عمليات البحث»
       if (ev.type === "SEARCH" && !d) {
         return { key: `WEB|${ev.deviceId}|searches`, type: "SEARCH_BROWSER", label: "عمليات البحث" };
       }
@@ -192,11 +200,16 @@ interface EventGroup {
   key: string;
   type: string;
   label: string;
+  /** رقم الهاتف لمجموعات المكالمات — يظهر بجانب الاسم في رأس المجلد */
   phone?: string;
+  /** الأنواع الموجودة داخل المجلد (لعرض شارات متعددة عند الدمج) */
   types: string[];
+  /** المجلد يخص موقعًا (للحذف بواسطة بادئة الرابط) */
   domainGroup: boolean;
   events: EventRow[];
 }
+
+// ---------- أيقونات الاتجاه ----------
 
 function DirectionIcon({ ev }: { ev: EventRow }) {
   if (ev.direction === "MISSED") return <PhoneMissed className="w-3.5 h-3.5 text-rose-500 shrink-0" />;
@@ -232,64 +245,30 @@ function EventIcon({ ev }: { ev: EventRow }) {
   return <Globe className="w-4 h-4" />;
 }
 
-// ---------- عنصر داخل المحادثة (فقاعات يمين ويسار مثل واتساب) ----------
+// ---------- عنصر داخل المحادثة/السلسلة ----------
 
 function ThreadItem({ ev, groupLabel }: { ev: EventRow; groupLabel: string }) {
   const whats = ev.type === "WHATSAPP" || ev.type === "MESSENGER" ? whatsMeta(ev.meta) : null;
   const isWeb = ev.type === "SEARCH" || ev.type === "BROWSER";
-  const isMsg = ev.type === "WHATSAPP" || ev.type === "MESSENGER";
   const out = ev.direction === "OUTGOING";
 
-  if (isMsg) {
-    return (
-      <div className={cn("flex w-full", out ? "justify-start" : "justify-end")}>
-        <div
-          onClick={() => openDetailsHandler?.(ev)}
-          title="اضغط لعرض تفاصيل الرسالة كاملة"
-          className={cn(
-            "max-w-[82%] sm:max-w-[72%] rounded-2xl px-3.5 py-2.5 shadow-sm border cursor-pointer transition-all hover:shadow-md",
-            out
-              ? "bg-emerald-50 border-emerald-200 text-slate-800 rounded-tr-none"
-              : "bg-white border-slate-200 text-slate-800 rounded-tl-none"
-          )}
-        >
-          <div className="flex items-center gap-2 flex-wrap mb-1">
-            <Badge
-              variant="secondary"
-              className={cn(
-                "text-[10px] shrink-0",
-                ev.type === "WHATSAPP" ? "bg-emerald-100/80 text-emerald-800" : "bg-blue-100/80 text-blue-800"
-              )}
-            >
-              {ev.type === "WHATSAPP" ? "واتساب" : "ماسنجر"}
-            </Badge>
-            <DirectionBadge ev={ev} />
-            {whats?.group && whats.sender && (
-              <span className="text-[11px] font-bold text-emerald-700">{whats.sender}</span>
-            )}
-            <button
-              onClick={(e) => deleteSingle(ev, e)}
-              className="text-slate-300 hover:text-red-500 transition-colors mr-auto shrink-0"
-              title="حذف هذه الرسالة"
-            >
-              <Trash2 className="w-3 h-3" />
-            </button>
-          </div>
-          <p className="text-sm text-slate-800 whitespace-pre-wrap break-words leading-relaxed" dir="auto">
-            {whats?.text ?? "—"}
-          </p>
-          <div className="text-[10px] text-slate-400 mt-1 text-left" dir="ltr">
-            {formatDateTime(ev.occurredAt)} · {formatClock(ev.occurredAt)}
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <div className="rounded-lg px-3 py-2 text-right bg-white border border-slate-100">
+    <div
+      className={cn(
+        "rounded-lg px-3 py-2 text-right",
+        ev.type === "WHATSAPP" ? (out ? "bg-sky-50" : "bg-white") : "bg-white"
+      )}
+    >
       <div className="flex items-center gap-2 flex-wrap">
-        {ev.type === "MEDIA" ? (
+        {ev.type === "WHATSAPP" ? (
+          <Badge variant="secondary" className="text-[10px] bg-emerald-50 text-emerald-700 shrink-0">
+            واتساب
+          </Badge>
+        ) : ev.type === "MESSENGER" ? (
+          <Badge variant="secondary" className="text-[10px] bg-blue-50 text-blue-700 shrink-0">
+            ماسنجر
+          </Badge>
+        ) : ev.type === "MEDIA" ? (
           <Badge variant="secondary" className="text-[10px] bg-fuchsia-50 text-fuchsia-700 shrink-0">
             <Video className="w-3 h-3" /> فيديو
           </Badge>
@@ -299,6 +278,14 @@ function ThreadItem({ ev, groupLabel }: { ev: EventRow; groupLabel: string }) {
           </Badge>
         ) : null}
         <DirectionBadge ev={ev} />
+        {whats?.group && (
+          <Badge variant="secondary" className="text-[10px] bg-emerald-50 text-emerald-700 shrink-0">
+            مجموعة
+          </Badge>
+        )}
+        {whats?.group && whats.sender && (
+          <span className="text-[11px] font-medium text-slate-600 shrink-0">{whats.sender}</span>
+        )}
         {ev.type === "CALL" && ev.phone && ev.phone !== groupLabel && (
           <span className="text-[11px] text-slate-500 shrink-0" dir="ltr">
             {ev.phone}
@@ -342,123 +329,46 @@ function ThreadItem({ ev, groupLabel }: { ev: EventRow; groupLabel: string }) {
         </a>
       ) : (
         <p className="text-xs text-slate-700 mt-1 whitespace-pre-wrap break-words" dir="auto">
-          {ev.type === "APP"
-            ? `${ev.app ?? ev.packageName ?? ""} — تم فتح التطبيق`
-            : detailText(ev)}
+          {ev.type === "WHATSAPP" || ev.type === "MESSENGER"
+            ? (whats?.text ?? "—")
+            : ev.type === "APP"
+              ? `${ev.app ?? ev.packageName ?? ""} — تم فتح التطبيق`
+              : detailText(ev)}
         </p>
       )}
     </div>
   );
 }
 
+// مرجع لدالة حذف حدث واحد — يُضبط من المكوّن الرئيسي
 let deleteSingleHandler: ((ev: EventRow, e: { stopPropagation: () => void }) => void) | null = null;
 function deleteSingle(ev: EventRow, e: { stopPropagation: () => void }) {
   e.stopPropagation();
   deleteSingleHandler?.(ev, e);
 }
 
-let openDetailsHandler: ((ev: EventRow) => void) | null = null;
-
 // ---------- لوحة المحادثة الموسعة ----------
 
 function ThreadPanel({ group }: { group: EventGroup }) {
-  const [shown, setShown] = useState(40);
-  const isChatGroup = group.types.includes("WHATSAPP") || group.types.includes("MESSENGER");
-
-  // في المحادثات نرتب الرسائل من الأقدم للأحدث لسهولة قراءة الحوار متسلسلاً مثل واتساب
-  const orderedEvents = useMemo(() => {
-    const slice = group.events.slice(0, shown);
-    return isChatGroup ? [...slice].reverse() : slice;
-  }, [group.events, shown, isChatGroup]);
+  const [shown, setShown] = useState(30);
+  const items = group.events.slice(0, shown);
 
   return (
-    <div className="mx-3 mb-3 rounded-xl border border-slate-200 bg-slate-100/80 px-3 py-3 space-y-2.5">
-      <div className="text-[11px] text-slate-500 flex items-center justify-between px-1 border-b border-slate-200/70 pb-1.5">
+    <div className="mx-3 mb-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-3 space-y-1.5">
+      <div className="text-[11px] text-slate-500 flex items-center justify-between px-1">
         <span>
-          {group.events.length} حدث — {isChatGroup ? "مرتبة كمحادثة (يمين: صادرة | يسار: واردة)" : "مرتبة من الأحدث للأقدم"}
+          {group.events.length} حدث — مرتبة من الأحدث للأقدم
         </span>
       </div>
+      {items.map((ev) => (
+        <ThreadItem key={ev.id} ev={ev} groupLabel={group.label} />
+      ))}
       {group.events.length > shown && (
-        <Button variant="outline" size="sm" className="w-full h-8 text-xs bg-white" onClick={() => setShown(shown + 50)}>
-          عرض رسائل أقدم ({group.events.length - shown} متبقي)
+        <Button variant="outline" size="sm" className="w-full h-8 text-xs" onClick={() => setShown(shown + 50)}>
+          عرض أقدم ({group.events.length - shown} حدث متبقي)
         </Button>
       )}
-      <div className="space-y-2">
-        {orderedEvents.map((ev) => (
-          <ThreadItem key={ev.id} ev={ev} groupLabel={group.label} />
-        ))}
-      </div>
     </div>
-  );
-}
-
-// ---------- نافذة تفاصيل الرسالة الكاملة ----------
-
-function MessageDetailsDialog({ ev, onClose }: { ev: EventRow | null; onClose: () => void }) {
-  const [copied, setCopied] = useState(false);
-  if (!ev) return null;
-  const whats = whatsMeta(ev.meta);
-  const text = whats.text ?? "";
-  const oldRecord = !text;
-
-  async function copyText() {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {}
-  }
-
-  return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent dir="rtl" className="max-w-lg">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 flex-wrap" dir="auto">
-            {ev.type === "WHATSAPP" ? "واتساب — " : "ماسنجر — "}
-            {ev.title || "محادثة غير محددة"}
-          </DialogTitle>
-          <DialogDescription>التفاصيل الكاملة للرسالة كما وصلت من الجهاز الفرعي</DialogDescription>
-        </DialogHeader>
-        <div className="space-y-3">
-          <div className="flex items-center gap-2 flex-wrap">
-            <DirectionBadge ev={ev} />
-            {whats.group && (
-              <Badge variant="secondary" className="text-[10px] bg-emerald-50 text-emerald-700">
-                مجموعة
-              </Badge>
-            )}
-            {whats.group && whats.sender && (
-              <span className="text-xs text-slate-600" dir="auto">
-                من: {whats.sender}
-              </span>
-            )}
-            {ev.app && (
-              <Badge variant="secondary" className="text-[10px] bg-slate-100 text-slate-600">
-                {ev.app}
-              </Badge>
-            )}
-          </div>
-          <div
-            className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-3 text-sm whitespace-pre-wrap break-words max-h-64 overflow-y-auto"
-            dir="auto"
-          >
-            {oldRecord ? "بدون نص محفوظ" : text}
-          </div>
-          <div className="text-[11px] text-slate-500 space-y-0.5">
-            <p>الجهاز: {ev.device.name}</p>
-            <p>
-              الوقت: {formatDateTime(ev.occurredAt)} — {formatClock(ev.occurredAt)}
-            </p>
-          </div>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" size="sm" onClick={copyText} disabled={oldRecord} className="gap-1 text-xs">
-            {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-            {copied ? "تم النسخ ✓" : "نسخ النص"}
-          </Button>
-        </div>
-      </DialogContent>
-    </Dialog>
   );
 }
 
@@ -515,7 +425,7 @@ function GroupRow({
               </Badge>
             ))}
           </div>
-          <p className="text-xs text-slate-500 truncate mt-0.5 flex items-center gap-1" dir="auto" title={detailText(last) || undefined}>
+          <p className="text-xs text-slate-500 truncate mt-0.5" dir="auto" title={detailText(last) || undefined}>
             <DirectionIcon ev={last} /> {detailText(last) || "—"}
           </p>
           <p className="text-[11px] text-slate-400 mt-0.5">
@@ -541,7 +451,7 @@ function GroupRow({
   );
 }
 
-// ---------- الصف المسطح ----------
+// ---------- الصف القديم (عرض القائمة المسطحة) ----------
 
 function FlatRow({ ev }: { ev: EventRow }) {
   const whats = ev.type === "WHATSAPP" || ev.type === "MESSENGER" ? whatsMeta(ev.meta) : null;
@@ -604,7 +514,7 @@ function FlatRow({ ev }: { ev: EventRow }) {
   );
 }
 
-// ---------- المكون الرئيسي ----------
+// ---------- المكوّن الرئيسي ----------
 
 export function EventsFeed({
   events,
@@ -645,8 +555,10 @@ export function EventsFeed({
   onDateTo: (value: string) => void;
   onHoverChange?: (hovering: boolean) => void;
 }) {
+  // وضع العرض: مجمّع (مجلد لكل شخص/رقم/تطبيق/موقع) أو قائمة مسطحة
   const [mode, setMode] = useState<"grouped" | "flat">("grouped");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  // طلب حذف قيد التأكيد: null = لا شيء | "shown" = المعروض | مجموعة | حدث واحد
   const [confirmDel, setConfirmDel] = useState<
     | { kind: "shown" }
     | { kind: "group"; group: EventGroup }
@@ -654,7 +566,6 @@ export function EventsFeed({
     | null
   >(null);
   const [deleting, setDeleting] = useState(false);
-  const [detailsEv, setDetailsEv] = useState<EventRow | null>(null);
 
   const groups = useMemo(() => {
     const map = new Map<string, EventGroup>();
@@ -667,6 +578,7 @@ export function EventsFeed({
       }
       grp.events.push(ev);
     }
+    // دمج مجلدات الشخص نفسه عبر الأنواع: واتساب + مكالمات + ... لنفس الاسم/الرقم
     const identity = new Map<string, EventGroup>();
     const merged: EventGroup[] = [];
     for (const grp of map.values()) {
@@ -676,11 +588,13 @@ export function EventsFeed({
       const idKey = `${grp.events[0].deviceId}|${identityOf(grp.label)}`;
       const existing = identity.get(idKey);
       if (existing && existing !== grp) {
+        // دمج: واتساب «محمد» + مكالمات «محمد» = مجلد واحد
         existing.events.push(...grp.events);
         for (const t of grp.types) if (!existing.types.includes(t)) existing.types.push(t);
         existing.events.sort(
           (a, b) => new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime()
         );
+        // لون المجلد حسب الأولوية
         existing.type = TYPE_PRIORITY.find((t) => existing.types.includes(t)) ?? existing.type;
       } else if (!existing) {
         identity.set(idKey, grp);
@@ -690,6 +604,7 @@ export function EventsFeed({
     for (const g of merged) {
       g.events.sort((a, b) => new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime());
     }
+    // المجموعات مرتبة حسب آخر نشاط
     merged.sort(
       (a, b) => new Date(b.events[0].occurredAt).getTime() - new Date(a.events[0].occurredAt).getTime()
     );
@@ -704,6 +619,8 @@ export function EventsFeed({
       return next;
     });
   }
+
+  // ---------- الحذف ----------
 
   function groupDeletePayload(group: EventGroup): { ids: string[]; targets: Record<string, unknown>[] } {
     const ids = group.events.map((e) => e.id);
@@ -740,6 +657,7 @@ export function EventsFeed({
       } else if (confirmDel.kind === "group") {
         payload = groupDeletePayload(confirmDel.group);
       } else {
+        // «حذف السجلات المعروضة» يحذف فقط المعرفات التي تم تحميلها ومطابقتها للفلاتر الحالية.
         payload = { ids: events.map((event) => event.id) };
       }
       const res = await fetch("/api/admin/events", {
@@ -757,7 +675,6 @@ export function EventsFeed({
   }
 
   deleteSingleHandler = (ev, _e) => setConfirmDel({ kind: "item", ev });
-  openDetailsHandler = (ev) => setDetailsEv(ev);
 
   const confirmText = (() => {
     if (!confirmDel) return { title: "", desc: "" };
@@ -767,14 +684,15 @@ export function EventsFeed({
     if (confirmDel.kind === "group") {
       return {
         title: `حذف مجلد «${confirmDel.group.label}»؟`,
-        desc: `سيُحذف كل محتوى هذا المجلد (${confirmDel.group.events.length} حدث معروض) نهائيًا.`,
+        desc: `سيُحذف كل محتوى هذا المجلد (${confirmDel.group.events.length} حدث معروض + أي أحداث أقدم لنفس الشخص/الموقع) نهائيًا.`,
       };
     }
     const scope =
       typeFilter === "ALL" ? "كل الأنواع" : GROUP_TYPES[typeFilter] ?? TYPE_LABELS[typeFilter] ?? typeFilter;
+    const dev = "حسب اختيار الجهاز الحالي";
     return {
       title: "حذف السجلات المعروضة؟",
-      desc: `سيُحذف ${events.length} سجلًا محمّلًا ومطابقًا للفلاتر الحالية (${scope}). لا يمكن التراجع.`,
+      desc: `سيُحذف ${events.length} سجلًا محمّلًا ومطابقًا للتبويب والفلاتر الحالية (${scope} ${dev}). السجلات الأقدم التي لم يتم تحميلها لن تُحذف. لا يمكن التراجع.`,
     };
   })();
 
@@ -794,6 +712,7 @@ export function EventsFeed({
             </Tabs>
           </div>
           <div className="flex items-center gap-3">
+            {/* تبديل طريقة العرض: مجمّع / قائمة */}
             <div className="flex items-center rounded-lg border border-slate-200 overflow-hidden">
               <button
                 onClick={() => setMode("grouped")}
@@ -843,12 +762,12 @@ export function EventsFeed({
         <div className="pb-3 grid grid-cols-1 sm:grid-cols-[1fr_auto_auto_auto] gap-2 items-center">
           <div className="relative">
             <Search className="absolute right-3 top-2.5 w-4 h-4 text-slate-400" />
-            <Input
-              value={query}
-              onChange={(e) => onQuery(e.target.value)}
-              placeholder="ابحث في السجلات: كلمات البحث، المواقع، أرقام الهواتف، رسائل واتساب..."
-              className="pr-9 h-9 text-sm bg-slate-50"
-            />
+          <Input
+            value={query}
+            onChange={(e) => onQuery(e.target.value)}
+            placeholder="ابحث في السجلات: كلمات البحث، المواقع، أرقام الهواتف، رسائل واتساب..."
+            className="pr-9 h-9 text-sm bg-slate-50"
+          />
           </div>
           <select
             aria-label="الفترة الزمنية"
@@ -882,6 +801,8 @@ export function EventsFeed({
         </div>
       </div>
 
+      {/* أثناء التمرير بالماوس فوق القائمة نتوقف عن التحديث المباشر
+          حتى لا تختفي التفاصيل والروابط التي يشير إليها المؤشر */}
       <div
         onMouseEnter={() => onHoverChange?.(true)}
         onMouseLeave={() => onHoverChange?.(false)}
@@ -923,11 +844,12 @@ export function EventsFeed({
       {events.length > 0 && (
         <div className="px-4 py-2 border-t border-slate-100 text-[11px] text-slate-400">
           {mode === "grouped"
-            ? `${events.length} حدث مجمّعة في ${groups.length} مجلد — كل شخص/رقم في مجلد واحد يجمع واتسابه وماسنجره ومكالماته.`
+            ? `${events.length} حدث مجمّعة في ${groups.length} مجلد — كل شخص/رقم في مجلد واحد يجمع واتسابه وماسنجره ومكالماته، وكل فيديو/ريلز بمجلد بمرات دخوله. اضغط على أي مجلد لعرض المحتوى.`
             : `تم تحميل ${events.length} من إجمالي ${total} سجل مطابق للفلاتر الحالية.`}
         </div>
       )}
 
+      {/* تأكيد الحذف */}
       <AlertDialog open={confirmDel !== null} onOpenChange={(o) => !o && setConfirmDel(null)}>
         <AlertDialogContent dir="rtl">
           <AlertDialogHeader>
@@ -950,8 +872,6 @@ export function EventsFeed({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-
-      <MessageDetailsDialog ev={detailsEv} onClose={() => setDetailsEv(null)} />
     </div>
   );
 }
