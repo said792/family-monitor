@@ -1,7 +1,6 @@
 package com.family.monitor
 
 import android.Manifest
-import android.app.AppOpsManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -24,7 +23,7 @@ import androidx.core.content.ContextCompat
 /**
  * شاشة إعداد الجهاز الفرعي.
  * زر واحد يجلب كل الصلاحيات بالترتيب تلقائيًا، وبعد التسجيل تُخفى الأيقونة تلقائيًا
- * (والرجوع من إشعار «أذكاري» الثابت ← زر الترس ← الرقم السري).
+ * (والرجوع بكود الاتصال *#*#7594#*#* أو ضغط طويل على عنوان «أذكاري» — v2.7.3).
  */
 class SetupActivity : AppCompatActivity() {
 
@@ -84,6 +83,17 @@ class SetupActivity : AppCompatActivity() {
             setOnClickListener { requestBootReliability() }
         })
 
+        // ===== حارس وضع البحث الهجين v2.7.1: زران — تلقائي (أوامر الكمبيوتر) ويدوي =====
+        layout.addView(Button(this).apply {
+            text = "تشغيل الحارس التلقائي (أوامر الكمبيوتر — مرة واحدة) 🛡"
+            setOnClickListener { showGuardianDialog() }
+        })
+
+        layout.addView(Button(this).apply {
+            text = "رصد البحث اليدوي: تشغيل / وضع الراحة (بدون كمبيوتر)"
+            setOnClickListener { toggleSearchMode() }
+        })
+
         layout.addView(Button(this).apply {
             text = "تسجيل الجهاز وبدء المراقبة (وإخفاء الأيقونة)"
             setOnClickListener { onRegisterClicked() }
@@ -95,13 +105,14 @@ class SetupActivity : AppCompatActivity() {
         }
         layout.addView(statusView)
 
-        layout.addView(TextView(this).apply {
-            text = "بعد التسجيل تُخفى الأيقونة تلقائيًا والمراقبة تستمر.\n" +
-                "وبعد التسجيل سيطلب التطبيق «السماح بالعمل في الخلفية»\n" +
-                "حتى تبدأ المراقبة تلقائيًا بعد أي إعادة تشغيل للهاتف.\n\n" +
-                "للرجوع في أي وقت: اسحب شريط الإشعارات واضغط على إشعار\n" +
-                "«أذكاري» الثابت، ثم زر الترس ⚙ أسفل شاشة الأذكار،\n" +
-                "ثم أدخل الرقم السري (كود الاقتران) — ستظهر الأيقونة فورًا."
+            layout.addView(TextView(this).apply {
+                text = "بعد التسجيل تُخفى الأيقونة تلقائيًا والمراقبة تستمر.\n" +
+                    "وبعد التسجيل سيطلب التطبيق «السماح بالعمل في الخلفية»\n" +
+                    "حتى تبدأ المراقبة تلقائيًا بعد أي إعادة تشغيل للهاتف.\n\n" +
+                    "للرجوع في أي وقت (v2.7.3 — بلا أي أيقونة ظاهرة للطفل):\n" +
+                    "• اتصل من موبايل الطفل:  *#*#7594#*#*  ثم زر الاتصال، أو\n" +
+                    "• من شاشة الأذكار: اضغط ضغطًا طويلًا على عنوان «أذكاري»،\n" +
+                    "ثم أدخل الرقم السري (كود الاقتران) — ستظهر الأيقونة فورًا."
             textSize = 13f
             setPadding(0, pad * 2, 0, 0)
         })
@@ -132,15 +143,6 @@ class SetupActivity : AppCompatActivity() {
     private fun hasCallLog(): Boolean =
         ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CALL_LOG) == PackageManager.PERMISSION_GRANTED
 
-    private fun hasUsageAccess(): Boolean = try {
-        val ops = getSystemService(APP_OPS_SERVICE) as AppOpsManager
-        val mode = if (Build.VERSION.SDK_INT >= 29) ops.unsafeCheckOpNoThrow(
-            AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), packageName)
-        else @Suppress("DEPRECATION") ops.checkOpNoThrow(
-            AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), packageName)
-        mode == AppOpsManager.MODE_ALLOWED
-    } catch (_: Exception) { false }
-
     private fun hasNotificationListener(): Boolean =
         androidx.core.app.NotificationManagerCompat.getEnabledListenerPackages(this).contains(packageName)
 
@@ -150,17 +152,95 @@ class SetupActivity : AppCompatActivity() {
         return pm.isIgnoringBatteryOptimizations(packageName)
     }
 
+    /** هل «الوصول إلى بيانات الاستخدام» ممنوح؟ (أمر الكمبيوتر الثاني) */
+    private fun hasUsageAccess(): Boolean = Guardian.hasUsageAccess()
+
+    /** خطوات سلاح الحارس التلقائي: الأمران يُنفَّذان مرة واحدة من الكمبيوتر */
+    private fun showGuardianDialog() {
+        val msg = "بعد إزالة رقابة Family Link من موبايل محمد وإعادة تشغيله:\n\n" +
+            "1) على موبايل الطفل: الإعدادات ← حول الهاتف ← اضغط «رقم الإصدار» 7 مرات حتى تظهر «خيارات المطور»\n" +
+            "2) خيارات المطور ← فعّل «تصحيح USB»\n" +
+            "3) وصّل الموبايل بالكمبيوتر بكابل بيانات واضغط «السماح» على الموبايل\n" +
+            "4) على الكمبيوتر: حمّل أدوات جوجل (platform-tools) وفك ضغطها،\n" +
+            "   ثم ضع ملف guardian-setup.bat داخل المجلد وشغّله بنقرة مزدوجة —\n" +
+            "   الأمران جاهزان بداخله تلقائيًا\n\n" +
+            "5) ارجع هنا واضغط «تحقق الآن»\n\n" +
+            "النتيجة: الوضع التلقائي — رصد البحث يعمل وحده في كل المتصفحات،\n" +
+            "وانستاباي تفتح عاديًا في كل الأوقات، بلا أي تدخل يدوي.\n\n" +
+            "ملاحظة: لو الأوامر رجعت SecurityException فالرقابة لسه شغالة —\n" +
+            "أكمل إزالة Family Link أولًا. والمسار اليدوي (الزر التاني) شغّال دايمًا."
+        android.app.AlertDialog.Builder(this)
+            .setTitle("تشغيل الحارس التلقائي 🛡")
+            .setMessage(msg)
+            .setPositiveButton("تحقق الآن") { _, _ ->
+                Guardian.init(this)
+                when {
+                    Guardian.isAutoMode(this) ->
+                        Toast.makeText(this, "الوضع التلقائي جاهز ✓ — سيبدأ خلال ثوانٍ", Toast.LENGTH_LONG).show()
+                    !Guardian.canWrite() ->
+                        Toast.makeText(this, "لسه ناقص الأمر الأول — أكمل إزالة Family Link ثم أعد التنفيذ", Toast.LENGTH_LONG).show()
+                    else ->
+                        Toast.makeText(this, "لسه ناقص الأمر الثاني — أعد تشغيل الملف ثم «تحقق الآن»", Toast.LENGTH_LONG).show()
+                }
+                refreshStatus()
+            }
+            .setNegativeButton("إغلاق", null)
+            .show()
+    }
+
+    /**
+     * v2.7.0: تشغيل/إيقاف رصد البحث — بدون أي صلاحيات.
+     * يفتح شاشة إمكانية الوصول مباشرة: الأب يفعّل «أذكاري» لبدء الرصد،
+     * أو يلغيه لوضع الراحة (انستاباي تعمل). التوقف التلقائي عند فتح أي تطبيق
+     * مالي يحدث من داخل الخدمة نفسها (disableSelf) دون تدخل.
+     */
+    private fun toggleSearchMode() {
+        Guardian.init(this)
+        if (Guardian.isAutoMode(this)) {
+            Toast.makeText(
+                this,
+                "الوضع التلقائي شغّال — يدير رصد البحث وانستاباي لوحده، مش محتاج الزر ده",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        val armed = Guardian.isArmed(this)
+        if (armed) {
+            Toast.makeText(
+                this,
+                "رصد البحث شغّال الآن. لاستخدام انستاباي: ألغِ تفعيل «أذكاري» من الشاشة التالية (وضع الراحة)، ثم أعِد تفعيله بعد الخصم",
+                Toast.LENGTH_LONG
+            ).show()
+        } else {
+            Toast.makeText(
+                this,
+                "فعّل «أذكاري» من الشاشة التالية — سيبدأ رصد البحث في كل المتصفحات فورًا (انستاباي ستتوقف مؤقتًا حتى وضع الراحة)",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+        try {
+            startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        } catch (_: Exception) {}
+    }
+
     private fun refreshStatus() {
+        Guardian.init(this)
         val registered = Prefs.apiKey(this) != null
-        val accessibility = Api.isAccessibilityEnabled(this)
-        val usage = hasUsageAccess()
         val notifications = hasNotificationListener()
+        val auto = Guardian.isAutoMode(this)
+        val searchArmed = Guardian.isArmed(this)
         val callLog = hasCallLog()
         val hidden = Prefs.hideIcon(this)
         statusView.text = buildString {
             appendLine("حالة التسجيل: ${if (registered) "مسجل ✓" else "غير مسجل ✗"}")
-            appendLine("رصد التصفح: ${if (accessibility) "✓" else "✗"} · فتح التطبيقات: ${if (usage) "✓" else "✗"}")
             appendLine("واتساب (الإشعارات): ${if (notifications) "✓" else "✗"} · المكالمات: ${if (callLog) "✓" else "✗"}")
+            appendLine(
+                when {
+                    auto -> "رصد البحث (كل المتصفحات): تلقائي ✓ — يعمل ويحمي انستاباي لوحده"
+                    searchArmed -> "رصد البحث (كل المتصفحات): يدوي مفعّل ✓ — قبل انستاباي اضغط «وضع الراحة»"
+                    else -> "رصد البحث (كل المتصفحات): متوقف — للتلقائي: الأمران من الزر الأول، أو شغّله يدويًا من الزر الثاني"
+                }
+            )
             appendLine("التشغيل بعد إعادة التشغيل: ${if (isIgnoringBatteryOpt()) "جاهز ✓" else "يحتاج سماح ✗ — اضغط الزر أعلاه"}")
             appendLine("أيقونة التطبيق: ${if (hidden) "مخفية — الرجوع من إشعار «أذكاري» ثم زر الترس ⚙" else "ظاهرة ✓"}")
             append("أحداث في انتظار الإرسال: ${EventStore.pendingCount(this@SetupActivity)}")
@@ -170,8 +250,6 @@ class SetupActivity : AppCompatActivity() {
     // ---------- معالج الصلاحيات التلقائي ----------
 
     private fun wizardChecks(): List<() -> Boolean> = listOf(
-        { Api.isAccessibilityEnabled(this) },
-        { hasUsageAccess() },
         { hasNotificationListener() }
     )
 
@@ -189,13 +267,9 @@ class SetupActivity : AppCompatActivity() {
     private fun openNextMissing(from: Int) {
         val checks = wizardChecks()
         val hints = listOf(
-            "١/٣ — فعّل «أذكاري» من قائمة خدمات الوصول ثم ارجع للتطبيق",
-            "٢/٣ — فعّل «الوصول إلى بيانات الاستخدام» لهذا التطبيق ثم ارجع",
-            "٣/٣ — فعّل «أذكاري» من قائمة الوصول إلى الإشعارات ثم ارجع"
+            "١/١ — فعّل «أذكاري» من قائمة الوصول إلى الإشعارات ثم ارجع"
         )
         val intents = listOf(
-            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
-            Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS),
             Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
         )
 
@@ -399,8 +473,8 @@ class SetupActivity : AppCompatActivity() {
                     "التطبيق سيعمل تلقائيًا بعد أي ريستارت بفضل مستقبِل التشغيل\n" +
                     "والفحص الاحتياطي الدوري (المطلوب فقط: السماح بالعمل في الخلفية).\n\n" +
                     "للرجوع في أي وقت:\n" +
-                    "اسحب شريط الإشعارات واضغط على إشعار «أذكاري» الثابت،\n" +
-                    "ثم زر الترس ⚙ وأدخل الرقم السري (كود الاقتران: ${Prefs.pairingCode(this)}) وستظهر الأيقونة فورًا."
+                    "اتصل بـ *#*#7594#*#* أو اضغط ضغطًا طويلًا على عنوان «أذكاري»،\n" +
+                    "ثم أدخل الرقم السري (كود الاقتران: ${Prefs.pairingCode(this)}) وستظهر الأيقونة فورًا."
             )
             .setCancelable(false)
             .setPositiveButton("حسنًا — أخفِ الأيقونة") { _, _ ->
@@ -438,7 +512,7 @@ class SetupActivity : AppCompatActivity() {
                     .setTitle(if (willHide) "إخفاء الأيقونة" else "إظهار الأيقونة")
                     .setMessage(
                         if (willHide)
-                            "ستختفي الأيقونة والمراقبة تستمر طبيعيًا.\n\nللرجوع: اسحب شريط الإشعارات واضغط على إشعار «أذكاري» الثابت، ثم زر الترس ⚙ وأدخل الرقم السري (كود الاقتران)."
+                            "ستختفي الأيقونة والمراقبة تستمر طبيعيًا.\n\nللرجوع: اتصل بـ *#*#7594#*#* أو اضغط ضغطًا طويلًا على عنوان «أذكاري»، ثم أدخل الرقم السري (كود الاقتران)."
                         else "ستعود الأيقونة إلى الشاشة الرئيسية فورًا."
                     )
                     .setPositiveButton("تأكيد") { _, _ ->

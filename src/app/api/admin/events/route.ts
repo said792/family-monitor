@@ -48,6 +48,20 @@ export async function GET(req: NextRequest) {
   }
   if (packageNames.length) and.push({ packageName: { in: packageNames } });
   if (excludedPackages.length) and.push({ OR: [ { packageName: null }, { packageName: { notIn: excludedPackages } } ] });
+  // قائمة الحماية المالية: أحداث التطبيقات المالية (بنوك/محافظ/دفع) لا تظهر أبدًا —
+  // تُفلتر من الخادم نفسه حتى تختفي السجلات القديمة أيضًا على أي جهاز
+  const FINANCIAL_KEYWORDS = [
+    "instapay", "fawry", "meeza", "telda", "valu", "halan", "khazna",
+    "sympl", "moneyfellows", "cash", "wallet", "bank", "money",
+    "finance", "paisa", "pay", "ewallet", "visa", "mastercard",
+    "بنك", "محفظة", "فوري", "انستاباي", "فيزا", "دفع",
+  ];
+  for (const k of FINANCIAL_KEYWORDS) {
+    and.push({ NOT: { OR: [
+      { packageName: { contains: k, mode: "insensitive" } },
+      { app: { contains: k, mode: "insensitive" } },
+    ] } });
+  }
   if (and.length) where.AND = and;
 
   const [events, total] = await Promise.all([

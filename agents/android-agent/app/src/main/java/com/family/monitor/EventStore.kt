@@ -13,12 +13,14 @@ object EventStore {
     private const val KEY_QUEUE = "queue"
     private const val MAX_EVENTS = 3000
 
-    // منع التكرار: بصمة الحدث → وقت إضافتها
+    // منع التكرار: بصمة الحدث ← وقت إضافتها
     private val fingerprints = mutableMapOf<String, Long>()
 
+    @Synchronized
     fun addEvent(ctx: Context, ev: JSONObject) {
         val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val arr = JSONArray(prefs.getString(KEY_QUEUE, "[]") ?: "[]")
+
         // مصادر الرسائل نفسها تطبق منع التكرار اعتمادًا على معرّف/وقت الرسالة.
         // لا نمنع رسالتين متطابقتين هنا؛ فقد يرسل المستخدم النص نفسه مرتين عمدًا.
         val isMessage = ev.optString("type") == "WHATSAPP" ||
@@ -31,7 +33,11 @@ object EventStore {
             fingerprints[fp] = now
         }
 
-        ev.put("occurredAt", isoNow())
+        // الحفاظ على وقت الحدث الفعلي (مثل وقت المكالمة) إذا كان موجودًا مسبقًا
+        if (!ev.has("occurredAt") || ev.optString("occurredAt").isBlank()) {
+            ev.put("occurredAt", isoNow())
+        }
+
         arr.put(ev)
         // حد أقصى للحفظ المحلي
         while (arr.length() > MAX_EVENTS) {
@@ -41,6 +47,7 @@ object EventStore {
     }
 
     /** يأخذ أول N أحداث ويرسلها ويمسحها عند النجاح */
+    @Synchronized
     fun sync(ctx: Context): Boolean {
         val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val queue = JSONArray(prefs.getString(KEY_QUEUE, "[]") ?: "[]")
@@ -66,10 +73,11 @@ object EventStore {
     }
 
     private fun fingerprint(ev: JSONObject): String {
-        return listOf(ev.optString("type"), ev.optString("url"), ev.optString("phone"),
+        return listOf(
+            ev.optString("type"), ev.optString("url"), ev.optString("phone"),
             ev.optString("packageName"), ev.optString("app"), ev.optString("title"),
-            ev.optString("meta"), ev.optString("direction"))
-            .joinToString("|")
+            ev.optString("meta"), ev.optString("direction")
+        ).joinToString("|")
     }
 
     private fun isoNow(): String {
@@ -157,7 +165,7 @@ object Prefs {
     /** إخفاء/إظهار أيقونة التطبيق من الشاشة الرئيسية (الفتح بعد الإخفاء بكود الاتصال السري) */
     fun setLauncherIconHidden(ctx: Context, hidden: Boolean) {
         val pm = ctx.packageManager
-        val comp = android.content.ComponentName(ctx, "com.family.monitor.MainActivity")
+        val comp = android.content.ComponentName(ctx, MainActivity::class.java)
         pm.setComponentEnabledSetting(
             comp,
             if (hidden) android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED

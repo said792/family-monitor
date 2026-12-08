@@ -7,8 +7,6 @@ import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.ImageButton
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextClock
 import android.widget.TextView
@@ -19,8 +17,9 @@ import androidx.appcompat.app.AppCompatActivity
 /**
  * شاشة التخفي: تظهر بدلًا من التطبيق بعد إخفاء الأيقونة.
  * بريئة تمامًا (ساعة + ملاحظات العائلة) — الدخول الحقيقي عبر:
- *  1) الضغط على إشعار «أذكاري» الثابت ← شاشة الأذكار ← زر الترس ← الرقم السري.
- *  2) أو صورة الترس داخل هذه الشاشة ← نفس كلمة المرور.
+ *  1) كود الاتصال *#*#7594#*#* ← هذه الشاشة ← الرقم السري.
+ *  2) أو ضغط طويل على «ملاحظات العائلة» داخل هذه الشاشة ← نفس كلمة المرور.
+ * (v2.7.3: أُزيلت أيقونة الترس نهائيًا بطلب العائلة — لا شيء ظاهر للطفل)
  * الرقم السري = كود الاقتران نفسه الذي سُجّل به الجهاز،
  * وعند الإدخال الصحيح تظهر الأيقونة فورًا ويفتح شاشة الإعداد.
  */
@@ -65,6 +64,8 @@ class StealthActivity : AppCompatActivity() {
             textSize = 22f
             gravity = Gravity.CENTER
             setTextColor(0xFFE2E8F0.toInt())
+            // مدخل الأب المخفي: ضغط طويل على العنوان
+            setOnLongClickListener { askPassword(); true }
         })
         content.addView(TextView(this).apply {
             text = "«اجعل وقتك مع أهلك أجمل — ولا شيء أهم من يوم جميل تبدأه بنية طيبة»"
@@ -78,22 +79,7 @@ class StealthActivity : AppCompatActivity() {
         root.addView(content, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
-        // صورة الترس — مدخل الإعدادات الحقيقي
-        val gear = ImageButton(this).apply {
-            setImageResource(android.R.drawable.ic_menu_preferences)
-            setBackgroundColor(0x00000000)
-            contentDescription = "الإعدادات"
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            adjustViewBounds = true
-            setOnClickListener { askPassword() }
-        }
-        root.addView(gear, FrameLayout.LayoutParams(
-            (40 * resources.displayMetrics.density).toInt(),
-            (40 * resources.displayMetrics.density).toInt(),
-            Gravity.BOTTOM or Gravity.START).apply {
-            setMargins(pad * 2, 0, 0, pad * 2)
-        })
-
+        // v2.7.3: لا أيقونة ترس — مدخل الأب هو الضغط الطويل على «ملاحظات العائلة»
         setContentView(root)
 
         // لو الجهاز غير مفعّل، لا داعي للتخفي — افتح الإعداد مباشرة

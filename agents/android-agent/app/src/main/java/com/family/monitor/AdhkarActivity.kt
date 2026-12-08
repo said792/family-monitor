@@ -10,7 +10,6 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
-import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -21,7 +20,8 @@ import androidx.appcompat.app.AppCompatActivity
  *
  * - تبويبان: أذكار الصباح / أذكار المساء (التبويب الافتراضي حسب وقت اليوم).
  * - الضغط على أي ذكر يعتبره مكتملًا (✓) مع عدّاد تقدم في الأعلى.
- * - زر الترس أسفل الشاشة يفتح شاشة الرقم السري (إعدادات المراقبة للأب فقط).
+ * - بلا أي زر أو أيقونة ظاهرة للطفل إطلاقًا (v2.7.3 بطلب العائلة).
+ * - مدخل الأب: ضغط طويل على عنوان «أذكاري» أو كود الاتصال *#*#7594#*#*.
  * - الإشعار الثابت للتطبيق يفتح هذه الشاشة مباشرة.
  */
 class AdhkarActivity : AppCompatActivity() {
@@ -63,6 +63,12 @@ class AdhkarActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             setTextColor(0xFF1B5E20.toInt())
             setPadding(0, pad * 2, 0, 0)
+            // مدخل الأب المخفي (v2.7.3): ضغط طويل على العنوان — لا شيء ظاهر للطفل
+            setOnLongClickListener {
+                startActivity(Intent(this@AdhkarActivity, StealthActivity::class.java)
+                    .putExtra(StealthActivity.EXTRA_ASK_PASSWORD, true))
+                true
+            }
         })
         root.addView(TextView(this).apply {
             text = "أذكار الصباح والمساء — تذكير يومي"
@@ -103,26 +109,8 @@ class AdhkarActivity : AppCompatActivity() {
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        // ===== شريط أسفل الشاشة: زر الترس (مدخل الأب) =====
-        val bottomBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.START
-            setPadding(pad * 2, 0, pad * 2, pad)
-        }
-        val gear = ImageButton(this).apply {
-            setImageResource(android.R.drawable.ic_menu_preferences)
-            setBackgroundColor(Color.TRANSPARENT)
-            contentDescription = "الإعدادات"
-            setOnClickListener {
-                // طلب الرقم السري ثم شاشة الإعداد — للأب فقط
-                startActivity(Intent(this@AdhkarActivity, StealthActivity::class.java)
-                    .putExtra(StealthActivity.EXTRA_ASK_PASSWORD, true))
-            }
-        }
-        bottomBar.addView(gear, LinearLayout.LayoutParams(
-            (36 * resources.displayMetrics.density).toInt(),
-            (36 * resources.displayMetrics.density).toInt()))
-        root.addView(bottomBar)
+        // v2.7.3: لا شريط سفلي ولا أي أيقونة — الطفل يرى الأذكار فقط.
+        // مدخل الأب: ضغط طويل على العنوان أعلاه، أو كود الاتصال *#*#7594#*#*
 
         setContentView(root)
 

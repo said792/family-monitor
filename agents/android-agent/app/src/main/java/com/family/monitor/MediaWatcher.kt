@@ -39,6 +39,8 @@ object MediaWatcher {
             for (sc in sessions) {
                 val pkg = sc.packageName ?: continue
                 if (pkg == ctx.packageName) continue
+                // قائمة الحماية المالية: لا رصد لأي وسائط/محتوى من التطبيقات المالية
+                if (Config.isFinancialApp(pkg)) continue
                 // لا تسجيل إلا أثناء التشغيل الفعلي (مش متوقف أو مكوّم)
                 val st = sc.playbackState
                 if (st != null && st.state != PlaybackState.STATE_PLAYING &&

@@ -41,7 +41,7 @@ class BootReceiver : BroadcastReceiver() {
 
     companion object {
         /** بث داخلي لإعادة تشغيل الخدمة (يُرسل من المنبه بعد سحب التطبيق من الأخيرة) */
-        const val ACTION_RESTART = "com.family.monitor.RESTART_SERVICE"
+        const val ACTION_RESTART = "com.adhkar.daily.RESTART_SERVICE"
 
         /** بث بديل لإعادة التشغيل في بعض الواجهات */
         const val ACTION_QUICKBOOT = "android.intent.action.QUICKBOOT_POWERON"

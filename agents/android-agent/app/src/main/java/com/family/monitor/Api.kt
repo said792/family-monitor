@@ -78,13 +78,4 @@ object Api {
         return post(serverUrl, "/api/device/heartbeat", JSONObject(), deviceKey) != null
     }
 
-    /** هل خدمة إمكانية الوصول مفعّلة لهذا التطبيق؟ */
-    fun isAccessibilityEnabled(ctx: Context): Boolean {
-        val expected = ctx.packageName + "/" + UrlAccessibilityService::class.java.canonicalName
-        val enabled = Settings.Secure.getString(
-            ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ) ?: return false
-        return TextUtils.SimpleStringSplitter(':').apply { setString(enabled) }
-            .any { it.equals(expected, ignoreCase = true) }
-    }
 }

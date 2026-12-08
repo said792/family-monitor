@@ -10,14 +10,9 @@ import { EventsFeed } from "@/components/dashboard/events-feed";
 import { SettingsDialog } from "@/components/dashboard/settings-dialog";
 import { api, type DeviceInfo, type EventRow, type Stats } from "@/lib/client";
 
-const WA_PKGS = new Set([
-  "com.whatsapp", "com.whatsapp.w4b", "com.gbwhatsapp", "com.gbwhatsm",
-  "com.fmwhatsapp", "com.yowhatsapp", "com.whatsappplus", "com.wplus",
-]);
 const FB_PKGS = new Set([
   "com.facebook.katana", "com.facebook.lite", "com.facebook.orca", "com.facebook.mlite",
 ]);
-const SOCIAL_PKGS = new Set([...WA_PKGS, ...FB_PKGS]);
 
 export default function Page() {
   const [loadingSession, setLoadingSession] = useState(true);
@@ -83,7 +78,9 @@ export default function Page() {
         FACEBOOK: "MEDIA,APP",
       };
       if (typeFilter !== "ALL") params.set("types", typeMap[typeFilter] ?? typeFilter);
-      if (typeFilter === "APP") params.set("excludePackages", [...SOCIAL_PKGS].join(","));
+      // تبويب «تطبيقات» يعرض فتح كل التطبيقات بما فيها واتساب وفيسبوك (طلب العائلة)
+      // ويستبعد أحداث التشخيص الداخلية للحارس (packageName = diagnostic)
+      if (typeFilter === "APP") params.set("excludePackages", "diagnostic");
       if (typeFilter === "MEDIA") params.set("excludePackages", [...FB_PKGS].join(","));
       if (typeFilter === "FACEBOOK") params.set("packages", [...FB_PKGS].join(","));
 
@@ -179,7 +176,7 @@ export default function Page() {
               className="text-[10px] text-emerald-300 bg-slate-800 border border-slate-700 rounded-full px-2 py-1 hidden sm:inline"
               title="إصدار كود اللوحة — لو مش ظاهرة يبقى الكود لم يُرفع على GitHub/Vercel بعد"
             >
-              اللوحة v2.5.2
+              اللوحة v2.7.4
             </span>
             <Button
               variant="ghost"

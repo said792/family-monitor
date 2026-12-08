@@ -15,12 +15,17 @@
     <uses-permission android:name="android.permission.READ_CALL_LOG" />
     <!-- أسماء أصحاب الأرقام من جهات الاتصال — لتجميع مكالمات كل شخص في مجلده بالاسم -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
-    <!-- صلاحية إحصاء استخدام التطبيقات (تُمنح من إعدادات النظام) -->
-    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
+    <!-- v2.7.1: صلاحية الحارس التلقائي — تُعلن لتقبل أمر المنح من الكمبيوتر
+         (adb pm grant لا يعمل إلا على صلاحية معلنة)، وتُمنح مرة واحدة بعد
+         إزالة رقابة Family Link (التي تمنع المنح على الأجهزة الخاضعة).
+         ملاحظة: PACKAGE_USAGE_STATS تظل غير معلنة عمدًا (تجربة v2.5.6: انستاباي
+         ترفض العمل ما دامت معلنة) — الوصول للاستخدام يُمنح بأمر appops مباشرة. -->
+    <uses-permission
+        android:name="android.permission.WRITE_SECURE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
-    <!-- رصد فتح التطبيقات -->
-    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
-        tools:ignore="QueryAllPackagesPermission" />
+    <!-- ملاحظة v2.5.6: صلاحيتا PACKAGE_USAGE_STATS وQUERY_ALL_PACKAGES أُزيلتا
+         تمامًا مع إلغاء مراقبة «فتح التطبيقات» بطلب العائلة: تطبيقات الفلوس
+         مثل انستاباي ترفض العمل على الجهاز ما دامتا موجودتين. -->
 
     <application
         android:allowBackup="false"
@@ -86,7 +91,8 @@
             </intent-filter>
         </receiver>
 
-        <!-- خدمة قراءة الإشعارات: رسائل واتساب الواردة (الرسمي + المجموعات + النسخ المعدلة) -->
+        <!-- خدمة قراءة الإشعارات: رسائل واتساب الواردة (الرسمي + المجموعات + النسخ المعدلة)
+             ملاحظة v2.5.9: أثبت الاختبار أنها آمنة مع انستاباي (v2.5.7 اشتغل بها) -->
         <service
             android:name=".WhatsappNotificationService"
             android:exported="false"
@@ -110,7 +116,10 @@
                 android:value="continuous_family_supervision_monitoring" />
         </service>
 
-        <!-- خدمة إمكانية الوصول: لرصد عناوين المواقع (تعمل أيضًا في الوضع الخفي) -->
+        <!-- خدمة إمكانية الوصول v2.6.1 «الحارس الذكي»: تُفعَّل وتُوقف تلقائيًا
+             بكتابة إعدادات النظام (Guardian.kt + WRITE_SECURE_SETTINGS) — تعمل
+             لرصد البحث في كل المتصفحات، وتُشال من القائمة لحظة فتح أي تطبيق مالي
+             قبل فحص انستاباي. الحالة الساكنة غير مفعلة = الحالة الآمنة المجرّبة. -->
         <service
             android:name=".UrlAccessibilityService"
             android:exported="false"

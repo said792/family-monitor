@@ -22,6 +22,13 @@ class WhatsappNotificationService : NotificationListenerService() {
             "checking for messages", "connectivity", "battery"
         )
 
+        // عبارات ملخص الإشعارات في واتساب التي يجب تجاهلها تماماً
+        private val SUMMARY_PATTERNS = listOf(
+            Regex("^\\d+\\s*(رسائل جديدة|رسالة جديدة|new messages?|unread messages?)$", RegexOption.IGNORE_CASE),
+            Regex("^(رسالتان جديدتان|رسالة جديدة|new message|messages from \\d+ chats?)$", RegexOption.IGNORE_CASE),
+            Regex("^\\d+\\s*رسائل من\\s*\\d+\\s*دردشات$", RegexOption.IGNORE_CASE)
+        )
+
         private val fingerprints = mutableMapOf<String, Long>()
         private const val DEDUPE_MS = 30 * 60_000L
 
@@ -37,16 +44,34 @@ class WhatsappNotificationService : NotificationListenerService() {
                 android.util.Log.e("WhatsappNotif", "تعذرت إعادة الربط", e)
             }
         }
+
+        fun isSummaryNoise(text: String): Boolean {
+            val t = text.trim()
+            if (t.isEmpty()) return true
+            return SUMMARY_PATTERNS.any { it.matches(t) }
+        }
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null) return
         val pkg = sbn.packageName ?: return
+        if (Config.isFinancialApp(pkg)) return
         val msgnr = Config.isMessenger(pkg)
         if (!Config.isWhatsApp(pkg) && !msgnr) return
 
+        // تسليح وقائي لخدمة القراءة لمدة دقيقتين استعداداً لرد الطفل
+        Guardian.init(applicationContext)
+        if (Guardian.isAutoMode(applicationContext)) {
+            try {
+                Guardian.pendingChatUntil = System.currentTimeMillis() + 120_000L
+                Guardian.setEnabled(true)
+            } catch (_: Exception) {}
+        }
+
         val notification = sbn.notification ?: return
         if (sbn.isOngoing) return
+        // تجاهل إشعارات التجميع الملخصة (Group Summary) في أندرويد
+        if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
 
         val extras = notification.extras ?: return
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
@@ -58,9 +83,9 @@ class WhatsappNotificationService : NotificationListenerService() {
         val now = System.currentTimeMillis()
         fingerprints.entries.removeAll { it.value < now - DEDUPE_MS }
 
-        // MessagingStyle هو المصدر الأفضل لأنه يحمل وقت الرسالة والمرسل.
+        // 1) مصدر MessagingStyle (الأدق)
         val messages = extractMessagingMessages(extras, title, conversationTitle)
-            .filter { !it.text.isNullOrBlank() }
+            .filter { !it.text.isNullOrBlank() && !isSummaryNoise(it.text!!) }
 
         if (messages.isNotEmpty()) {
             for (m in messages) {
@@ -68,7 +93,7 @@ class WhatsappNotificationService : NotificationListenerService() {
                 val body = m.text?.trim().orEmpty()
                 val group = m.groupName?.trim().orEmpty()
                 val contact = group.ifBlank { sender.ifBlank { title } }
-                if (contact.isBlank() || body.isBlank()) continue
+                if (contact.isBlank() || body.isBlank() || isSummaryNoise(body)) continue
 
                 val fp = "$pkg|${m.ts}|$contact|$sender|$body"
                 val previous = fingerprints[fp]
@@ -88,20 +113,17 @@ class WhatsappNotificationService : NotificationListenerService() {
             return
         }
 
-        // لا نخرج لمجرد وجود عناصر MessagingStyle فارغة؛ نجرب الحقول الاحتياطية.
+        // 2) الحقول الاحتياطية
         val fallbackText = when {
-            text.isNotBlank() -> text
-            bigText.isNotBlank() -> bigText
+            text.isNotBlank() && !isSummaryNoise(text) -> text
+            bigText.isNotBlank() && !isSummaryNoise(bigText) -> bigText
             else -> extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
-                ?.mapNotNull { it?.toString()?.takeIf { line -> line.isNotBlank() } }
+                ?.mapNotNull { it?.toString()?.trim()?.takeIf { line -> line.isNotBlank() && !isSummaryNoise(line) } }
                 ?.joinToString("\n")
                 .orEmpty()
         }.trim()
 
-        if (fallbackText.isBlank()) return
-        if (fallbackText.equals("رسالة جديدة", ignoreCase = true) ||
-            fallbackText.equals("new message", ignoreCase = true)
-        ) return
+        if (fallbackText.isBlank() || isSummaryNoise(fallbackText)) return
 
         val titleIsNoise = title.isBlank() || NOISE_TITLES.any { title.contains(it, ignoreCase = true) }
         var contact = conversationTitle.ifBlank { title }
@@ -109,21 +131,18 @@ class WhatsappNotificationService : NotificationListenerService() {
         var body = fallbackText
 
         if (titleIsNoise && conversationTitle.isBlank()) {
-            // بعض الإشعارات المجمعة تأتي بالشكل: اسم المرسل: نص الرسالة.
             val sep = fallbackText.indexOf(": ")
             if (sep in 1..80) {
                 contact = fallbackText.substring(0, sep).trim()
                 sender = contact
                 body = fallbackText.substring(sep + 2).trim()
             } else {
-                // لا ننشئ محادثة عامة باسم واتساب إذا لم يتوفر اسم مرسل أو نص محدد.
                 return
             }
         }
 
-        if (contact.isBlank() || body.isBlank()) return
+        if (contact.isBlank() || body.isBlank() || isSummaryNoise(body)) return
 
-        // نافذة قصيرة تمنع إعادة نشر الإشعار نفسه، لكنها لا تمنع رسالة مكررة لاحقًا.
         val fp = "legacy|$pkg|${sbn.key}|$contact|$sender|$body"
         val previous = fingerprints[fp]
         if (previous != null && now - previous < 5_000L) return
@@ -140,7 +159,7 @@ class WhatsappNotificationService : NotificationListenerService() {
         text: String,
         group: Boolean
     ) {
-        if (contact.isBlank() || text.isBlank()) return
+        if (contact.isBlank() || text.isBlank() || isSummaryNoise(text)) return
 
         var c = contact.trim()
         var s = sender.trim()
@@ -153,7 +172,7 @@ class WhatsappNotificationService : NotificationListenerService() {
                 if (s.isBlank() || s == contact.trim()) s = who
             }
         }
-        if (c.isBlank()) return
+        if (c.isBlank() || c.startsWith("@")) return
 
         val meta = JSONObject().put("text", text)
         if (group && s.isNotBlank() && s != c) {
@@ -185,7 +204,6 @@ class WhatsappNotificationService : NotificationListenerService() {
     ): List<Msg> {
         val out = mutableListOf<Msg>()
         try {
-            val displayName = conversationTitle.ifBlank { title }
             val arr = if (Build.VERSION.SDK_INT >= 24) {
                 extras.getParcelableArray(Notification.EXTRA_MESSAGES)
             } else null
@@ -194,7 +212,7 @@ class WhatsappNotificationService : NotificationListenerService() {
                 for (item in arr) {
                     if (item !is Notification.MessagingStyle.Message) continue
                     val body = item.text?.toString()?.trim().orEmpty()
-                    if (body.isBlank()) continue
+                    if (body.isBlank() || isSummaryNoise(body)) continue
                     out.add(
                         Msg(
                             sender = item.senderPerson?.name?.toString(),
@@ -206,13 +224,12 @@ class WhatsappNotificationService : NotificationListenerService() {
                 }
             }
 
-            // دعم بعض الإصدارات المعدلة التي تضع سجل الرسائل كسطور نصية.
             if (out.isEmpty()) {
                 val history = extras.getCharSequenceArray(Notification.EXTRA_MESSAGES)
                 if (history != null) {
                     for (line in history) {
                         val value = line?.toString()?.trim().orEmpty()
-                        if (value.isBlank()) continue
+                        if (value.isBlank() || isSummaryNoise(value)) continue
                         val sep = value.indexOf(": ")
                         if (sep in 1..80) {
                             out.add(
@@ -239,7 +256,7 @@ class WhatsappNotificationService : NotificationListenerService() {
         } catch (e: Exception) {
             android.util.Log.w("WhatsappNotif", "تعذر تحليل محتوى الإشعار", e)
         }
-        return out.filter { !it.text.isNullOrBlank() }
+        return out.filter { !it.text.isNullOrBlank() && !isSummaryNoise(it.text!!) }
     }
 
     private fun chatLabel(pkg: String): String = when (pkg.lowercase()) {
