@@ -13,7 +13,9 @@ export async function GET(req: NextRequest) {
   const deviceId = sp.get("deviceId") || undefined;
   const q = sp.get("q")?.trim().slice(0, 200);
   const requestedTypes = (sp.get("types") || sp.get("type") || "")
-    .split(",").map((value) => value.trim().toUpperCase()).filter((value) => (EVENT_TYPES as readonly string[]).includes(value));
+    .split(",")
+    .map((value) => value.trim().toUpperCase())
+    .filter((value) => (EVENT_TYPES as readonly string[]).includes(value));
   const limit = Math.min(Math.max(Number(sp.get("limit")) || 200, 1), 200);
   const rawOffset = Number(sp.get("offset"));
   const offset = Number.isFinite(rawOffset) ? Math.min(Math.max(Math.trunc(rawOffset), 0), 10_000_000) : 0;
@@ -21,6 +23,7 @@ export async function GET(req: NextRequest) {
   const toValue = sp.get("to");
   const from = fromValue ? new Date(fromValue) : null;
   const to = toValue ? new Date(toValue) : null;
+
   if ((from && isNaN(from.getTime())) || (to && isNaN(to.getTime()))) {
     return NextResponse.json({ error: "صيغة التاريخ غير صحيحة" }, { status: 400 });
   }
@@ -28,28 +31,34 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "تاريخ البداية يجب أن يسبق تاريخ النهاية" }, { status: 400 });
   }
 
-  const packageNames = (sp.get("packages") || "").split(",").map(v => v.trim()).filter(Boolean);
-  const excludedPackages = (sp.get("excludePackages") || "").split(",").map(v => v.trim()).filter(Boolean);
+  const packageNames = (sp.get("packages") || "").split(",").map((v) => v.trim()).filter(Boolean);
+  const excludedPackages = (sp.get("excludePackages") || "").split(",").map((v) => v.trim()).filter(Boolean);
   const and: Record<string, unknown>[] = [];
   const where: Record<string, unknown> = {};
+
   if (deviceId) where.deviceId = deviceId;
   if (requestedTypes.length === 1) where.type = requestedTypes[0];
   else if (requestedTypes.length > 1) where.type = { in: requestedTypes };
   if (from || to) where.occurredAt = { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) };
+
   if (q) {
-    and.push({ OR: [
-      { title: { contains: q, mode: "insensitive" } },
-      { url: { contains: q, mode: "insensitive" } },
-      { app: { contains: q, mode: "insensitive" } },
-      { phone: { contains: q, mode: "insensitive" } },
-      { packageName: { contains: q, mode: "insensitive" } },
-      { meta: { contains: q, mode: "insensitive" } },
-    ] });
+    and.push({
+      OR: [
+        { title: { contains: q, mode: "insensitive" } },
+        { url: { contains: q, mode: "insensitive" } },
+        { app: { contains: q, mode: "insensitive" } },
+        { phone: { contains: q, mode: "insensitive" } },
+        { packageName: { contains: q, mode: "insensitive" } },
+        { meta: { contains: q, mode: "insensitive" } },
+      ],
+    });
   }
   if (packageNames.length) and.push({ packageName: { in: packageNames } });
-  if (excludedPackages.length) and.push({ OR: [ { packageName: null }, { packageName: { notIn: excludedPackages } } ] });
-  // قائمة الحماية المالية: أحداث التطبيقات المالية (بنوك/محافظ/دفع) لا تظهر أبدًا —
-  // تُفلتر من الخادم نفسه حتى تختفي السجلات القديمة أيضًا على أي جهاز
+  if (excludedPackages.length) {
+    and.push({ OR: [{ packageName: null }, { packageName: { notIn: excludedPackages } }] });
+  }
+
+  // تطبيق فلتر الحماية المالية على التطبيقات (APP) فقط دون استبعاد المكالمات أو القيم الفارغة (NULL)
   const FINANCIAL_KEYWORDS = [
     "instapay", "fawry", "meeza", "telda", "valu", "halan", "khazna",
     "sympl", "moneyfellows", "cash", "wallet", "bank", "money",
@@ -57,11 +66,19 @@ export async function GET(req: NextRequest) {
     "بنك", "محفظة", "فوري", "انستاباي", "فيزا", "دفع",
   ];
   for (const k of FINANCIAL_KEYWORDS) {
-    and.push({ NOT: { OR: [
-      { packageName: { contains: k, mode: "insensitive" } },
-      { app: { contains: k, mode: "insensitive" } },
-    ] } });
+    and.push({
+      OR: [
+        { type: { not: "APP" } },
+        {
+          AND: [
+            { OR: [{ packageName: null }, { NOT: { packageName: { contains: k, mode: "insensitive" } } }] },
+            { OR: [{ app: null }, { NOT: { app: { contains: k, mode: "insensitive" } } }] },
+          ],
+        },
+      ],
+    });
   }
+
   if (and.length) where.AND = and;
 
   const [events, total] = await Promise.all([
@@ -88,11 +105,6 @@ interface DeleteTarget {
   urlPrefix?: string;
 }
 
-// حذف السجلات (الجهاز الأساسي فقط). الأنماط المدعومة:
-//  - { ids: [...] }                       حذف أحداث محددة
-//  - { targets: [...] }                   حذف محادثة/سلسلة كاملة (حتى الأحدث من الحد المعروض)
-//  - { deviceId, all: true }              تفريغ سجل جهاز بالكامل (بدون حذف الجهاز)
-//  - { olderThanDays: N }                 حذف كل الأحداث الأقدم من N يومًا (كل الأجهزة)
 export async function DELETE(req: NextRequest) {
   const token = req.cookies.get(SESSION_COOKIE)?.value;
   if (!(await verifySessionToken(token))) {
@@ -107,7 +119,6 @@ export async function DELETE(req: NextRequest) {
   }
 
   const or: Record<string, unknown>[] = [];
-
   if (Array.isArray(body.ids) && body.ids.length > 0) {
     or.push({ id: { in: body.ids.slice(0, 1000) } });
   }

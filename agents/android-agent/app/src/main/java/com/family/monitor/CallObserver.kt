@@ -6,67 +6,88 @@ import android.net.Uri
 import android.os.Handler
 import android.provider.CallLog
 
-/**
- * رصد المكالمات (واردة/صادرة/فائتة) عبر قراءة سجل المكالمات.
- * نسخة مُحسّنة ومستقرة (v2.7.4-fix).
- */
 class CallObserver(private val context: Context, handler: Handler) : ContentObserver(handler) {
 
     companion object {
         private const val PREFS = "calls"
         private const val KEY_IDS = "recordedIds"
         private const val KEY_LAST_RECORDED_AT = "lastRecordedCallDate"
-        /** نافذة التعويض: أي مكالمة أحدث من 48 ساعة غير مسجلة تُسجل */
-        private const val BACKFILL_WINDOW_MS = 48 * 3600_000L
+        private const val BACKFILL_WINDOW_MS = 7 * 24 * 3600_000L // 7 أيام
         private var lastDiagAt = 0L
+        private var reportedEmptyOnce = false
 
-        /**
-         * قراءة آخر 50 مكالمة وتسجيل غير المسجَّل منها.
-         * @Synchronized تمنع تداخل الخيوط بين التنبيه الفوري والفحص الدوري.
-         */
         @Synchronized
         fun pollLatest(ctx: Context): Int {
             var added = 0
             try {
                 val cursor = ctx.contentResolver.query(
                     CallLog.Calls.CONTENT_URI,
-                    arrayOf(
-                        CallLog.Calls._ID,
-                        CallLog.Calls.NUMBER,
-                        CallLog.Calls.TYPE,
-                        CallLog.Calls.DATE,
-                        CallLog.Calls.DURATION
-                    ),
-                    null, null,
-                    CallLog.Calls.DATE + " DESC"
-                ) ?: return 0
+                    null, // جلب كل الأعمدة المتاحة لتجنب اختلاف أسماء الأعمدة في أوبو
+                    null,
+                    null,
+                    CallLog.Calls.DEFAULT_SORT_ORDER
+                )
+
+                if (cursor == null) {
+                    sendDiagOnce(ctx, "تنبيه مكالمات: النظام أعاد سجل مكالمات فارغ (cursor = null)")
+                    return 0
+                }
 
                 cursor.use { c ->
+                    if (c.count == 0) {
+                        sendDiagOnce(ctx, "تنبيه مكالمات: سجل المكالمات المقروء فارغ (0 صفوف) — تأكد من صلاحية الوصول لسجل المكالمات في إعدادات أوبو")
+                        return 0
+                    }
+
+                    val idxId = c.getColumnIndex(CallLog.Calls._ID)
+                    val idxNum = c.getColumnIndex(CallLog.Calls.NUMBER)
+                    val idxType = c.getColumnIndex(CallLog.Calls.TYPE)
+                    val idxDate = c.getColumnIndex(CallLog.Calls.DATE)
+                    val idxDur = c.getColumnIndex(CallLog.Calls.DURATION)
+
                     var rows = 0
                     val now = System.currentTimeMillis()
                     while (c.moveToNext() && rows < 50) {
                         rows++
-                        val id = c.getString(0) ?: continue
-                        val date = c.getLong(3)
-                        // حد التعويض: لا نرفع مكالمات أقدم من 48 ساعة
-                        if (date < now - BACKFILL_WINDOW_MS) break
-                        if (recordCall(
-                                ctx, id,
-                                c.getString(1) ?: "رقم غير معروف",
-                                c.getInt(2), date, c.getInt(4)
-                            )
-                        ) added++
+                        val id = if (idxId >= 0) c.getString(idxId) else rows.toString()
+                        val rawDate = if (idxDate >= 0) c.getLong(idxDate) else now
+                        // تصحيح التوقيت لو كان بالثواني بدلاً من المللي ثانية
+                        val date = if (rawDate < 10_000_000_000L) rawDate * 1000L else rawDate
+
+                        if (date < now - BACKFILL_WINDOW_MS) continue
+
+                        val number = (if (idxNum >= 0) c.getString(idxNum) else null)?.takeIf { it.isNotBlank() } ?: "رقم غير معروف"
+                        val type = if (idxType >= 0) c.getInt(idxType) else CallLog.Calls.INCOMING_TYPE
+                        val duration = if (idxDur >= 0) c.getInt(idxDur) else 0
+
+                        if (recordCall(ctx, id ?: "$date", number, type, date, duration)) {
+                            added++
+                        }
                     }
                 }
             } catch (e: SecurityException) {
                 diagPermissionMissing(ctx)
             } catch (e: Exception) {
-                android.util.Log.e("CallObserver", "تعذرت قراءة سجل المكالمات", e)
+                sendDiagOnce(ctx, "خطأ في قراءة المكالمات: ${e.javaClass.simpleName} - ${e.message}")
             }
             return added
         }
 
-        /** الصلاحية مفقودة — نبّه الأب في اللوحة (مرة كل 6 ساعات كحد أقصى) */
+        private fun sendDiagOnce(ctx: Context, msg: String) {
+            if (reportedEmptyOnce) return
+            reportedEmptyOnce = true
+            try {
+                EventStore.addEvent(
+                    ctx,
+                    org.json.JSONObject()
+                        .put("type", "APP")
+                        .put("app", "تشخيص المكالمات")
+                        .put("packageName", "diagnostic")
+                        .put("title", msg)
+                )
+            } catch (_: Exception) {}
+        }
+
         fun diagPermissionMissing(ctx: Context) {
             val now = System.currentTimeMillis()
             if (now - lastDiagAt < 6 * 3600_000L) return
@@ -78,20 +99,16 @@ class CallObserver(private val context: Context, handler: Handler) : ContentObse
                         .put("type", "APP")
                         .put("app", "تنبيه صيانة")
                         .put("packageName", "diagnostic")
-                        .put("title", "❌ صلاحية المكالمات مفقودة — المكالمات لن تظهر. الحل: اتصل بـ *#*#7594#*#* على موبايل الطفل ← الرقم السري ← شاشة الإعداد ← «منح كل الصلاحيات تلقائيًا» ووافق على «المكالمات»")
+                        .put("title", "❌ صلاحية المكالمات مفقودة — المكالمات لن تظهر")
                 )
             } catch (_: Exception) {}
         }
 
-        /**
-         * حفظ مكالمة واحدة كحدث — بمنع التكرار بمعرف المكالمة فقط.
-         */
         @Synchronized
         private fun recordCall(ctx: Context, id: String, number: String, type: Int, date: Long, duration: Int): Boolean {
             val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            // إنشاء نسخة جديدة (HashSet) لتجنب خطأ أندرويد الشهير في تعديل StringSet مباشرة
             val recorded = HashSet(prefs.getStringSet(KEY_IDS, emptySet()) ?: emptySet())
-            if (id in recorded) return false // رُصدت سابقًا
+            if (id in recorded) return false
 
             val direction = when (type) {
                 CallLog.Calls.INCOMING_TYPE -> "INCOMING"
@@ -108,7 +125,6 @@ class CallObserver(private val context: Context, handler: Handler) : ContentObse
                 .put("app", "الهاتف")
                 .put("occurredAt", iso(date))
 
-            // تمرير JSONObject مباشرة في meta (بدون .toString()) لتجنب التشفير المزدوج في السيرفر
             val contactName = lookupContactName(ctx, number)
             if (contactName.isNotBlank()) {
                 json.put("title", contactName.take(120))
@@ -117,7 +133,6 @@ class CallObserver(private val context: Context, handler: Handler) : ContentObse
 
             EventStore.addEvent(ctx, json)
 
-            // إضافة المعرف الجديد وتقليص القائمة لأحدث 400 مكالمة وحفظها بأمان
             recorded.add(id)
             val trimmed = HashSet(recorded.toList().takeLast(400))
             prefs.edit()
@@ -127,7 +142,6 @@ class CallObserver(private val context: Context, handler: Handler) : ContentObse
             return true
         }
 
-        /** البحث عن اسم صاحب الرقم في جهات الاتصال */
         private fun lookupContactName(ctx: Context, number: String): String {
             return try {
                 if (number.isBlank() || number == "رقم غير معروف") return ""
@@ -138,8 +152,6 @@ class CallObserver(private val context: Context, handler: Handler) : ContentObse
                     arrayOf(android.provider.ContactsContract.PhoneLookup.DISPLAY_NAME),
                     null, null, null
                 )?.use { c -> if (c.moveToFirst()) c.getString(0)?.trim().orEmpty() else "" } ?: ""
-            } catch (_: SecurityException) {
-                "" // صلاحية جهات الاتصال غير ممنوحة — نكتفي بالرقم
             } catch (_: Exception) {
                 ""
             }
@@ -151,7 +163,6 @@ class CallObserver(private val context: Context, handler: Handler) : ContentObse
             return sdf.format(java.util.Date(ms))
         }
 
-        /** وقت آخر مكالمة سُجلت كحدث */
         fun lastRecordedCallAt(ctx: Context): Long {
             return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .getLong(KEY_LAST_RECORDED_AT, 0L)
@@ -159,7 +170,6 @@ class CallObserver(private val context: Context, handler: Handler) : ContentObse
     }
 
     override fun onChange(selfChange: Boolean, uri: Uri?) {
-        // الإلحاق الفوري لحظة انتهاء المكالمة
         try { pollLatest(context) } catch (_: Exception) {}
     }
 }
