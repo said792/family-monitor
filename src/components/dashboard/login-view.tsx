@@ -42,7 +42,7 @@ export function LoginView({ onSuccess }: { onSuccess: (defaultPassword: boolean)
           <div className="mx-auto w-16 h-16 rounded-2xl bg-emerald-600/20 border border-emerald-500/30 flex items-center justify-center">
             <ShieldCheck className="w-8 h-8 text-emerald-400" />
           </div>
-          <CardTitle className="text-2xl font-bold">مركز الرقابة الأسرية</CardTitle>
+          <CardTitle className="text-2xl font-bold">لوحة التحكم</CardTitle>
           <CardDescription className="text-slate-400">
             لوحة الجهاز الأساسي — الدخول مخصص لمالك الحساب فقط
           </CardDescription>

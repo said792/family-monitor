@@ -38,7 +38,7 @@ export function StatsCards({ stats }: { stats: Stats | null }) {
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         <StatCard
           icon={Monitor}
-          label="الأجهزة المراقبة"
+          label="الأجهزة المسجلة"
           value={stats?.devices ?? "—"}
           accent="bg-emerald-100 text-emerald-700"
         />

@@ -79,8 +79,6 @@ export async function POST(req: NextRequest) {
         : new Date();
 
     const serializedMeta = ev.meta == null ? null : (JSON.stringify(ev.meta) ?? null);
-    // لا نقص JSON في منتصفه؛ ذلك كان يحوّل meta إلى نص غير قابل للتحليل
-    // ويؤدي لاختفاء نص الرسالة في لوحة المتابعة.
     if (serializedMeta && serializedMeta.length > 20_000) continue;
 
     rows.push({
@@ -108,6 +106,14 @@ export async function POST(req: NextRequest) {
       where: { id: device.id },
       data: { lastSeen: new Date() },
     });
+  }
+
+  // تنظيف تلقائي (احتمال 1% مع كل طلب لتجنب أي حمل على السيرفر): حذف السجلات الأقدم من 60 يوماً
+  if (Math.random() < 0.01) {
+    const sixtyDaysAgo = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000);
+    await db.event.deleteMany({
+      where: { occurredAt: { lt: sixtyDaysAgo } },
+    }).catch(() => {});
   }
 
   return NextResponse.json({ ok: true, stored: rows.length });

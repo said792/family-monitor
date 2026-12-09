@@ -65,10 +65,13 @@ class UrlAccessibilityService : AccessibilityService() {
         if (event == null) return
         val pkg = event.packageName?.toString() ?: return
 
-        if (Config.isFinancialApp(pkg)) {
+               if (Config.isFinancialApp(pkg)) {
+            Guardian.setEnabled(false)
+            try { disableSelf() } catch (_: Exception) {}
             if (!Guardian.isAutoMode(this)) Guardian.disarmAndRecord(this, "فتح تطبيق مالي: $pkg")
             return
         }
+
 
         if (Config.isWhatsApp(pkg)) {
             handleComposerCapture(pkg, event, "WHATSAPP")
@@ -180,10 +183,12 @@ class UrlAccessibilityService : AccessibilityService() {
                 recordOutgoing(pkg, finalTxt, msgType)
             }
 
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
-                readChatName().takeIf { it.isNotBlank() }?.let { lastChatName = it }
+                        AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                lastChatName = ""
                 composingText = ""
+                readChatName().takeIf { it.isNotBlank() }?.let { lastChatName = it }
             }
+
         }
     }
 
@@ -245,37 +250,58 @@ class UrlAccessibilityService : AccessibilityService() {
         return SEND_HINTS.any { value.contains(it, ignoreCase = true) }
     }
 
+       /** قراءة اسم صاحب المحادثة من الشريط العلوي فقط (الاسم أو الرقم أو @username) */
+       /** قراءة اسم صاحب المحادثة من الشريط العلوي للشاشة بدقة */
     private fun readChatName(): String {
         try {
             val root = rootInActiveWindow ?: return ""
             val stack = ArrayDeque<AccessibilityNodeInfo>()
             stack.add(root)
             var n = 0
-            while (stack.isNotEmpty() && n < 250) {
+            var topHeaderCandidate = ""
+            val rect = android.graphics.Rect()
+
+            while (stack.isNotEmpty() && n < 80) {
                 val node = stack.removeFirst()
                 n++
                 val id = node.viewIdResourceName?.lowercase() ?: ""
                 val cls = node.className?.toString() ?: ""
                 val txt = cleanText(node.text?.toString() ?: "")
-                if (txt.isNotBlank() && txt.length <= 60 && cls.contains("TextView") &&
-                    CHAT_NAME_ID_HINTS.any { id.contains(it) }
-                ) {
-                    if (!txt.startsWith("@") &&
-                        !isHintOrNoise(txt) &&
-                        !txt.contains("متصل", true) &&
-                        !txt.contains("online", true) &&
-                        !txt.contains("يكتب", true) &&
-                        !txt.contains("typing", true) &&
-                        !txt.contains("آخر ظهور", true)
-                    ) {
-                        return txt
+
+                if (txt.isNotBlank() && txt.length <= 60 && cls.contains("TextView")) {
+                    val isStatusOrNoise = isHintOrNoise(txt) ||
+                        txt.equals("واتساب", true) ||
+                        txt.equals("WhatsApp", true) ||
+                        txt.contains("متصل", true) ||
+                        txt.contains("online", true) ||
+                        txt.contains("يكتب", true) ||
+                        txt.contains("typing", true) ||
+                        txt.contains("آخر ظهور", true) ||
+                        txt.contains("اضغط هنا", true) ||
+                        txt.contains("tap here", true) ||
+                        txt.contains("مشفرة", true) ||
+                        txt.contains("encrypted", true)
+
+                    if (!isStatusOrNoise) {
+                        // 1. الأولوية القصوى للمعرفات الرسمية لشريط المحادثة
+                        if (CHAT_NAME_ID_HINTS.any { id.contains(it) }) {
+                            return txt
+                        }
+                        // 2. خطة بديلة: أول نص يقع في المنطقة العلوية للشاشة (شريط العنوان)
+                        node.getBoundsInScreen(rect)
+                        if (topHeaderCandidate.isEmpty() && rect.top in 40..260 && rect.left > 80) {
+                            topHeaderCandidate = txt
+                        }
                     }
                 }
                 for (i in 0 until node.childCount) node.getChild(i)?.let { stack.add(it) }
             }
+            return topHeaderCandidate
         } catch (_: Exception) {}
         return ""
     }
+
+
     private fun whatsAppName(pkg: String): String = when (pkg.lowercase()) {
         "com.whatsapp" -> "WhatsApp"
         "com.whatsapp.w4b" -> "WhatsApp Business"

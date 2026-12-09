@@ -161,12 +161,14 @@ class MonitorService : Service() {
 
     // ---------- حلقة الحارس التلقائي (كل نصف ثانية — تعمل في الوضع التلقائي فقط) ----------
 
+       // ---------- حلقة الحارس التلقائي السريعة (كل 150 مللي ثانية) ----------
+
     private val guardian = object : Runnable {
         override fun run() {
             try {
                 if (Guardian.isAutoMode(this@MonitorService)) guardianTick()
             } catch (_: Exception) {}
-            handler.postDelayed(this, 500)
+            handler.postDelayed(this, 150)
         }
     }
 
@@ -174,22 +176,34 @@ class MonitorService : Service() {
         if (launcherPkg == null) resolveLauncher()
         val fg = currentForegroundPkg() ?: return
         val power = getSystemService(POWER_SERVICE) as android.os.PowerManager
-        val now = System.currentTimeMillis()
-        val screenOn = power.isInteractive
-        val pendingReply = now < Guardian.pendingChatUntil
-        val monitored = Config.isBrowser(fg) || Config.isWhatsApp(fg) ||
-            Config.isFacebook(fg) || Config.isMessenger(fg) || Config.isSearchableApp(fg)
-        if (monitored) lastMonitoredAt = now
-        val want = when {
-            Config.isFinancialApp(fg) -> false   // فوري: انستاباي وأخواتها أولوية مطلقة
-            !screenOn -> pendingReply            // شاشة مطفأة: يبقى التسليح فقط لو إشعار واتساب حديث بانتظار الرد
-            monitored -> true
-            // سماح الرجوع (v2.7.4): نص دقيقة بعد آخر تطبيق مراقب — يقتل سباق
-            // ربط الخدمة حين يتنقل الطفل سريعًا بين التطبيق والهوم
-            now - lastMonitoredAt < 45_000L -> true
-            else -> false
+        if (!power.isInteractive) {
+            lastMonitoredAt = 0L
+            Guardian.setEnabled(false)
+            return
         }
-        Guardian.setEnabled(want)
+
+        // إيقاف فوري وحاسم عند فتح أي تطبيق مالي أو العودة للشاشة الرئيسية (الهوم)
+        if (Config.isFinancialApp(fg) || fg == launcherPkg) {
+            lastMonitoredAt = 0L
+            Guardian.setEnabled(false)
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        val isTargetApp = Config.isBrowser(fg) ||
+            Config.isWhatsApp(fg) ||
+            Config.isMessenger(fg) ||
+            Config.isFacebook(fg) ||
+            Config.isSearchableApp(fg)
+
+        if (isTargetApp) {
+            lastMonitoredAt = now
+            Guardian.setEnabled(true)
+        } else {
+            // أي تطبيق آخر غير مستهدف: إيقاف فوري
+            lastMonitoredAt = 0L
+            Guardian.setEnabled(false)
+        }
     }
 
     /** حزمة الـ Launcher (شاشة الهوم) — تُحل مرة واحدة */

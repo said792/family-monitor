@@ -96,8 +96,8 @@ class WhatsappNotificationService : NotificationListenerService() {
                 if (contact.isBlank() || body.isBlank() || isSummaryNoise(body)) continue
 
                 val fp = "$pkg|$contact|$sender|$body"
-val previous = fingerprints[fp]
-val duplicateWindow = 15 * 60_000L
+                val previous = fingerprints[fp]
+                val duplicateWindow = 15 * 60_000L
 
                 if (previous != null && now - previous < duplicateWindow) continue
                 fingerprints[fp] = now
@@ -173,7 +173,8 @@ val duplicateWindow = 15 * 60_000L
                 if (s.isBlank() || s == contact.trim()) s = who
             }
         }
-        if (c.isBlank() || c.startsWith("@")) return
+        if (c.isBlank()) return
+
 
         val meta = JSONObject().put("text", text)
         if (group && s.isNotBlank() && s != c) {
