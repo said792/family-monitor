@@ -362,8 +362,9 @@ function ThreadPanel({ group }: { group: EventGroup }) {
     return isChatGroup ? [...slice].reverse() : slice;
   }, [group.events, shown, isChatGroup]);
 
-  return (
-    <div className="mx-3 mb-3 rounded-xl border border-slate-200 bg-slate-100/70 px-3 py-3 space-y-2">
+    return (
+    <div className="mx-2 sm:mx-4 mb-3 rounded-xl border border-slate-200 bg-slate-100/70 p-2.5 sm:p-3 space-y-2 max-w-full overflow-hidden">
+
       <div className="text-[11px] text-slate-500 flex items-center justify-between px-1 pb-1 border-b border-slate-200/60">
         <span>
           {group.events.length} حدث — {isChatGroup ? "مرتبة كمحادثة (يمين: صادرة | يسار: واردة)" : "مرتبة من الأحدث للأقدم"}
@@ -868,17 +869,18 @@ export function EventsFeed({
         </div>
       </div>
 
-      <div
+           <div
         onMouseEnter={() => onHoverChange?.(true)}
         onMouseLeave={() => onHoverChange?.(false)}
+        className="w-full overflow-hidden"
       >
-        <ScrollArea className="h-[65vh] min-h-[320px] max-h-[900px]">
+        <div className="h-[65vh] min-h-[320px] max-h-[900px] w-full overflow-y-auto overflow-x-hidden">
           {events.length === 0 ? (
             <div className="p-10 text-center text-sm text-slate-500">
               لا توجد سجلات مطابقة — عند نشاط أي جهاز فرعي ستظهر الأحداث هنا فورًا.
             </div>
           ) : mode === "grouped" ? (
-            <div className="divide-y divide-slate-100">
+            <div className="divide-y divide-slate-100 w-full">
               {groups.map((g) => (
                 <GroupRow
                   key={g.key}
@@ -890,13 +892,14 @@ export function EventsFeed({
               ))}
             </div>
           ) : (
-            <div className="divide-y divide-slate-100">
+            <div className="divide-y divide-slate-100 w-full">
               {events.map((ev) => (
                 <FlatRow key={ev.id} ev={ev} />
               ))}
             </div>
           )}
-        </ScrollArea>
+        </div>
+
         {hasMore && (
           <div className="border-t border-slate-100 p-3 text-center">
             <Button variant="outline" size="sm" onClick={onLoadMore} disabled={loading} className="min-w-36">
