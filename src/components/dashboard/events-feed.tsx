@@ -246,115 +246,105 @@ function ThreadItem({ ev, groupLabel }: { ev: EventRow; groupLabel: string }) {
 
   return (
     <div
+      onClick={isMsg ? () => openDetailsHandler?.(ev) : undefined}
+      title={isMsg ? "اضغط لعرض تفاصيل الرسالة كاملة" : undefined}
       className={cn(
-        "flex w-full",
-        isMsg ? (out ? "justify-start" : "justify-end") : "justify-start"
+        "w-full rounded-xl px-3.5 py-2.5 text-right border shadow-xs transition-shadow",
+        isMsg
+          ? out
+            ? "bg-emerald-50/90 border-emerald-200 mr-0 ml-6"
+            : "bg-white border-slate-200 ml-0 mr-6"
+          : "bg-white border-slate-100",
+        isMsg && "cursor-pointer hover:ring-1 hover:ring-emerald-300"
       )}
     >
-      <div
-        onClick={isMsg ? () => openDetailsHandler?.(ev) : undefined}
-        title={isMsg ? "اضغط لعرض تفاصيل الرسالة كاملة" : undefined}
-        className={cn(
-          "rounded-xl px-3.5 py-2.5 text-right border shadow-xs",
-          isMsg ? "max-w-[85%] sm:max-w-[75%]" : "w-full",
-          isMsg
-            ? out
-              ? "bg-emerald-50/90 border-emerald-200 rounded-tr-xs"
-              : "bg-white border-slate-200 rounded-tl-xs"
-            : "bg-white border-slate-100",
-          isMsg && "cursor-pointer hover:ring-1 hover:ring-emerald-300 transition-shadow"
+      <div className="flex items-center gap-2 flex-wrap">
+        {ev.type === "WHATSAPP" ? (
+          <Badge variant="secondary" className="text-[10px] bg-emerald-100/70 text-emerald-800 shrink-0">
+            واتساب
+          </Badge>
+        ) : ev.type === "MESSENGER" ? (
+          <Badge variant="secondary" className="text-[10px] bg-blue-50 text-blue-700 shrink-0">
+            ماسنجر
+          </Badge>
+        ) : ev.type === "MEDIA" ? (
+          <Badge variant="secondary" className="text-[10px] bg-fuchsia-50 text-fuchsia-700 shrink-0">
+            <Video className="w-3 h-3" /> فيديو
+          </Badge>
+        ) : ev.type === "CALL" ? (
+          <Badge variant="secondary" className="text-[10px] bg-rose-50 text-rose-700 shrink-0">
+            <Phone className="w-3 h-3" /> مكالمة
+          </Badge>
+        ) : ev.type === "SEARCH" ? (
+          <Badge variant="secondary" className="text-[10px] bg-amber-50 text-amber-700 shrink-0">
+            <Search className="w-3 h-3" /> بحث
+          </Badge>
+        ) : null}
+        <DirectionBadge ev={ev} />
+        {whats?.group && (
+          <Badge variant="secondary" className="text-[10px] bg-emerald-50 text-emerald-700 shrink-0">
+            مجموعة
+          </Badge>
         )}
-      >
-        <div className="flex items-center gap-2 flex-wrap">
-          {ev.type === "WHATSAPP" ? (
-            <Badge variant="secondary" className="text-[10px] bg-emerald-100/70 text-emerald-800 shrink-0">
-              واتساب
-            </Badge>
-          ) : ev.type === "MESSENGER" ? (
-            <Badge variant="secondary" className="text-[10px] bg-blue-50 text-blue-700 shrink-0">
-              ماسنجر
-            </Badge>
-          ) : ev.type === "MEDIA" ? (
-            <Badge variant="secondary" className="text-[10px] bg-fuchsia-50 text-fuchsia-700 shrink-0">
-              <Video className="w-3 h-3" /> فيديو
-            </Badge>
-          ) : ev.type === "CALL" ? (
-            <Badge variant="secondary" className="text-[10px] bg-rose-50 text-rose-700 shrink-0">
-              <Phone className="w-3 h-3" /> مكالمة
-            </Badge>
-          ) : ev.type === "SEARCH" ? (
-            <Badge variant="secondary" className="text-[10px] bg-amber-50 text-amber-700 shrink-0">
-              <Search className="w-3 h-3" /> بحث
-            </Badge>
-          ) : null}
-          <DirectionBadge ev={ev} />
-          {whats?.group && (
-            <Badge variant="secondary" className="text-[10px] bg-emerald-50 text-emerald-700 shrink-0">
-              مجموعة
-            </Badge>
-          )}
-          {whats?.group && whats.sender && (
-            <span className="text-[11px] font-medium text-slate-600 shrink-0">{whats.sender}</span>
-          )}
-          {ev.type === "CALL" && ev.phone && (
-            <span className="text-[11px] font-medium text-slate-600 shrink-0" dir="ltr">
-              {ev.phone}
-            </span>
-          )}
-          {ev.incognito && (
-            <Badge className="text-[10px] bg-slate-800 text-white gap-1 shrink-0">
-              <EyeOff className="w-3 h-3" /> وضع خفي
-            </Badge>
-          )}
-          {ev.type === "CALL" && ev.durationSec != null && ev.durationSec > 0 && (
-            <span className="text-[11px] text-slate-500">{formatDuration(ev.durationSec)}</span>
-          )}
-          {ev.type === "MEDIA" && ev.app && ev.app !== groupLabel && (
-            <span className="text-[11px] text-slate-500 shrink-0">{ev.app}</span>
-          )}
-          <span className="text-[10px] text-slate-400 mr-auto shrink-0">
-            {formatDateTime(ev.occurredAt)} · {formatClock(ev.occurredAt)}
+        {whats?.group && whats.sender && (
+          <span className="text-[11px] font-medium text-slate-600 shrink-0">{whats.sender}</span>
+        )}
+        {ev.type === "CALL" && ev.phone && (
+          <span className="text-[11px] font-medium text-slate-600 shrink-0" dir="ltr">
+            {ev.phone}
           </span>
-          <button
-            onClick={(e) => deleteSingle(ev, e)}
-            className="text-slate-300 hover:text-red-500 transition-colors shrink-0"
-            title="حذف هذا الحدث"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
-        </div>
-
-        {isWeb && ev.url ? (
-          <a
-            href={ev.url}
-            target="_blank"
-            rel="noreferrer"
-            title={ev.url}
-            dir="auto"
-            onClick={(e) => e.stopPropagation()}
-            className="text-xs text-sky-600 hover:text-sky-700 hover:underline mt-1.5 inline-block cursor-pointer"
-          >
-            {ev.type === "SEARCH" && ev.title ? `${ev.title} — ` : ""}
-            {prettyUrl(ev.url)}
-          </a>
-        ) : ev.type === "SEARCH" && !ev.url ? (
-          <div className="mt-1.5" dir="auto">
-            <p className="text-sm font-semibold text-slate-800">{ev.title || "بحث بدون نص"}</p>
-            {ev.app && <p className="text-[11px] text-slate-400 mt-0.5">عبر {ev.app}</p>}
-          </div>
-        ) : (
-          <p className="text-xs sm:text-sm text-slate-800 mt-1.5 whitespace-pre-wrap break-words leading-relaxed" dir="auto">
-            {isMsg
-              ? (whats?.text ?? "—")
-              : ev.type === "APP"
-                ? `${ev.app ?? ev.packageName ?? ""} — تم فتح التطبيق`
-                : detailText(ev)}
-          </p>
         )}
+        {ev.incognito && (
+          <Badge className="text-[10px] bg-slate-800 text-white gap-1 shrink-0">
+            <EyeOff className="w-3 h-3" /> وضع خفي
+          </Badge>
+        )}
+        {ev.type === "CALL" && ev.durationSec != null && ev.durationSec > 0 && (
+          <span className="text-[11px] text-slate-500">{formatDuration(ev.durationSec)}</span>
+        )}
+        <span className="text-[10px] text-slate-400 mr-auto shrink-0">
+          {formatDateTime(ev.occurredAt)} · {formatClock(ev.occurredAt)}
+        </span>
+        <button
+          onClick={(e) => deleteSingle(ev, e)}
+          className="text-slate-300 hover:text-red-500 transition-colors shrink-0"
+          title="حذف هذا الحدث"
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+        </button>
       </div>
+
+      {isWeb && ev.url ? (
+        <a
+          href={ev.url}
+          target="_blank"
+          rel="noreferrer"
+          title={ev.url}
+          dir="auto"
+          onClick={(e) => e.stopPropagation()}
+          className="text-xs text-sky-600 hover:text-sky-700 hover:underline mt-1.5 inline-block cursor-pointer break-all"
+        >
+          {ev.type === "SEARCH" && ev.title ? `${ev.title} — ` : ""}
+          {prettyUrl(ev.url)}
+        </a>
+      ) : ev.type === "SEARCH" && !ev.url ? (
+        <div className="mt-1.5" dir="auto">
+          <p className="text-sm font-semibold text-slate-800 break-words">{ev.title || "بحث بدون نص"}</p>
+          {ev.app && <p className="text-[11px] text-slate-400 mt-0.5">عبر {ev.app}</p>}
+        </div>
+      ) : (
+        <p className="text-xs sm:text-sm text-slate-800 mt-1.5 whitespace-pre-wrap break-words leading-relaxed" dir="auto">
+          {isMsg
+            ? (whats?.text ?? "—")
+            : ev.type === "APP"
+              ? `${ev.app ?? ev.packageName ?? ""} — تم فتح التطبيق`
+              : detailText(ev)}
+        </p>
+      )}
     </div>
   );
 }
+
 let deleteSingleHandler: ((ev: EventRow, e: { stopPropagation: () => void }) => void) | null = null;
 function deleteSingle(ev: EventRow, e: { stopPropagation: () => void }) {
   e.stopPropagation();

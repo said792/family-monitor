@@ -95,9 +95,10 @@ class WhatsappNotificationService : NotificationListenerService() {
                 val contact = group.ifBlank { sender.ifBlank { title } }
                 if (contact.isBlank() || body.isBlank() || isSummaryNoise(body)) continue
 
-                val fp = "$pkg|${m.ts}|$contact|$sender|$body"
-                val previous = fingerprints[fp]
-                val duplicateWindow = if (m.ts > 0L) DEDUPE_MS else 5_000L
+                val fp = "$pkg|$contact|$sender|$body"
+val previous = fingerprints[fp]
+val duplicateWindow = 15 * 60_000L
+
                 if (previous != null && now - previous < duplicateWindow) continue
                 fingerprints[fp] = now
 
