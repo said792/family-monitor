@@ -8,11 +8,6 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import org.json.JSONObject
 
-/**
- * رصد التصفح والبحث من شريط العنوان في أي متصفح (الوضع العادي والخفي)
- * + رصد البحث من شريط بحث جوجل (الويدجت على سطح المكتب)
- * + رصد رسائل واتساب وماسنجر الصادرة بدقة دون التقاط النصوص التلميحية أو اليوزرنيم.
- */
 class UrlAccessibilityService : AccessibilityService() {
 
     companion object {
@@ -26,30 +21,29 @@ class UrlAccessibilityService : AccessibilityService() {
             "javascript:", "data:", "file://", "content://", "view-source:",
             "intent:", "market://", "about:blank"
         )
-        private val ADDRESS_ID_HINTS = listOf("url", "address", "location", "search_box", "searchbox", "omnibox", "search_plate")
+        private val ADDRESS_ID_HINTS = listOf(
+            "url", "address", "location", "search_box", "searchbox", "omnibox", "search_plate"
+        )
         private val INCOGNITO_HINTS = listOf("incognito", "خفي", "تخفي", "private browsing", "تصفح خاص")
 
-        // ---------- رصد الصادرة في واتساب وماسنجر ----------
         private val SEND_HINTS = listOf("إرسال", "ارسال", "send", "إرسال الرسالة")
         private val CHAT_NAME_ID_HINTS = listOf(
             "conversation_contact_name", "conversation_title", "toolbar_title",
             "contact_name", "chat_title", "thread_title", "action_bar_title"
         )
-        private val PLACEHOLDER_HINTS = setOf(
-            "مراسلة", "رسالة", "اكتب رسالة", "message", "type a message", "aa", "chat", "بحث", "search"
+        private val PLACEHOLDER_KEYWORDS = listOf(
+            "مراسلة", "رسالة", "اكتب رسالة", "message", "type a message", "إضافة حالة", "تحديثات الحالة"
         )
 
         private var lastUrl = ""
         private var lastAt = 0L
 
-        // حالة الصادرة
         private var composingText = ""
         private var lastComposingAt = 0L
         private var lastSentText = ""
         private var lastSentAt = 0L
         private var lastChatName = ""
 
-        // حالة رصد شاشات فيسبوك
         private var lastFbTitle = ""
         private var lastFbAt = 0L
         private var lastFbHeading = ""
@@ -103,14 +97,15 @@ class UrlAccessibilityService : AccessibilityService() {
         if (!Config.isBrowser(pkg)) return
         val t = event.eventType
 
-        // دعم الكتابة المباشرة في شريط بحث جوجل (الويدجت)
         if (t == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED && pkg.contains("googlequicksearchbox")) {
             val src = event.source
             if (src != null && src.isEditable) {
-                val txt = (src.text?.toString() ?: event.text?.joinToString("") ?: "").trim()
-                if (txt.length in 2..120 && !isHintText(txt) && !txt.contains("googlequicksearchbox")) {
+                val txt = cleanText(src.text?.toString() ?: event.text?.joinToString("") ?: "")
+                if (txt.length in 2..120 && !isHintOrNoise(txt) && !txt.contains("googlequicksearchbox")) {
+                    lastSearchText = txt
+                    lastSearchAt = System.currentTimeMillis()
                     handler.removeCallbacks(capture)
-                    handler.postDelayed(capture, 900)
+                    handler.postDelayed(capture, 1_100)
                 }
             }
         }
@@ -134,12 +129,20 @@ class UrlAccessibilityService : AccessibilityService() {
         handler.removeCallbacks(capture)
         handler.postDelayed(capture, 600)
     }
+    private fun cleanText(raw: String): String {
+        return raw.replace("\u200F", "")
+            .replace("\u200E", "")
+            .replace("\u202A", "")
+            .replace("\u202B", "")
+            .replace("\u202C", "")
+            .trim()
+    }
 
-    // ---------- رصد رسائل واتساب وماسنجر الصادرة ----------
-
-    private fun isHintText(t: String): Boolean {
-        val s = t.trim().lowercase()
-        return s.isEmpty() || s in PLACEHOLDER_HINTS
+    private fun isHintOrNoise(t: String): Boolean {
+        val s = cleanText(t).lowercase()
+        if (s.length < 2) return true
+        if (s == "aa" || s == "chat" || s == "بحث" || s == "search") return true
+        return PLACEHOLDER_KEYWORDS.any { s.contains(it.lowercase()) }
     }
 
     private fun handleComposerCapture(pkg: String, event: AccessibilityEvent, msgType: String) {
@@ -151,8 +154,8 @@ class UrlAccessibilityService : AccessibilityService() {
                     event.className?.toString()?.contains("EditText", ignoreCase = true) == true
                 if (!isEdit) return
 
-                val txt = (src?.text?.toString() ?: event.text?.joinToString("") ?: "").trim()
-                if (isHintText(txt)) {
+                val txt = cleanText(src?.text?.toString() ?: event.text?.joinToString("") ?: "")
+                if (isHintOrNoise(txt)) {
                     maybeRecordClearedComposer(pkg, msgType)
                     return
                 }
@@ -168,12 +171,12 @@ class UrlAccessibilityService : AccessibilityService() {
             AccessibilityEvent.TYPE_VIEW_CLICKED -> {
                 if (!isWhatsAppSendAction(event)) return
 
-                val visibleText = readWhatsAppComposerText()
-                val text = if (!isHintText(visibleText)) visibleText else composingText
-                val finalTxt = text.trim()
-                if (isHintText(finalTxt)) return
+                val finalTxt = cleanText(composingText)
+                if (isHintOrNoise(finalTxt)) return
 
                 readChatName().takeIf { it.isNotBlank() }?.let { lastChatName = it }
+                if (lastChatName.isBlank() || isHintOrNoise(lastChatName)) return
+
                 recordOutgoing(pkg, finalTxt, msgType)
             }
 
@@ -185,18 +188,19 @@ class UrlAccessibilityService : AccessibilityService() {
     }
 
     private fun maybeRecordClearedComposer(pkg: String, msgType: String) {
-        if (isHintText(composingText)) return
+        val finalTxt = cleanText(composingText)
+        if (isHintOrNoise(finalTxt)) return
         if (lastChatName.isBlank()) {
             readChatName().takeIf { it.isNotBlank() }?.let { lastChatName = it }
         }
-        if (lastChatName.isBlank()) return
+        if (lastChatName.isBlank() || isHintOrNoise(lastChatName)) return
         if (System.currentTimeMillis() - lastComposingAt > 5_000L) return
-        recordOutgoing(pkg, composingText, msgType)
+        recordOutgoing(pkg, finalTxt, msgType)
     }
 
     private fun recordOutgoing(pkg: String, text: String, msgType: String) {
-        val t = text.trim()
-        if (isHintText(t)) return
+        val t = cleanText(text)
+        if (isHintOrNoise(t)) return
         val now = System.currentTimeMillis()
         if (t == lastSentText && now - lastSentAt < 2_500L) return
         lastSentText = t
@@ -206,7 +210,7 @@ class UrlAccessibilityService : AccessibilityService() {
         val json = JSONObject()
             .put("type", msgType)
             .put("direction", "OUTGOING")
-            .put("title", lastChatName.ifBlank { "محادثة غير محددة" })
+            .put("title", lastChatName)
             .put("app", if (msgType == "MESSENGER") fbName(pkg) else whatsAppName(pkg))
             .put("packageName", pkg)
             .put("meta", JSONObject().put("text", t))
@@ -214,15 +218,15 @@ class UrlAccessibilityService : AccessibilityService() {
     }
 
     private fun isWhatsAppSendAction(event: AccessibilityEvent): Boolean {
-        val direct = event.contentDescription?.toString().orEmpty()
+        val direct = cleanText(event.contentDescription?.toString().orEmpty())
         if (containsSendHint(direct)) return true
 
         val original = event.source
         var node: AccessibilityNodeInfo? = original
         var depth = 0
         while (node != null && depth < 4) {
-            val description = node.contentDescription?.toString().orEmpty()
-            val text = node.text?.toString().orEmpty()
+            val description = cleanText(node.contentDescription?.toString().orEmpty())
+            val text = cleanText(node.text?.toString().orEmpty())
             val viewId = node.viewIdResourceName?.lowercase().orEmpty()
             if (containsSendHint(description) || containsSendHint(text)) return true
             if (viewId.contains("send") || viewId.contains("send_button") ||
@@ -241,42 +245,6 @@ class UrlAccessibilityService : AccessibilityService() {
         return SEND_HINTS.any { value.contains(it, ignoreCase = true) }
     }
 
-    private fun readWhatsAppComposerText(): String {
-        try {
-            val root = rootInActiveWindow ?: return ""
-            val stack = ArrayDeque<AccessibilityNodeInfo>()
-            stack.add(root)
-            var scanned = 0
-            var best = ""
-            var bestById = ""
-
-            while (stack.isNotEmpty() && scanned < 500) {
-                val node = stack.removeFirst()
-                scanned++
-                val cls = node.className?.toString().orEmpty()
-                val id = node.viewIdResourceName?.lowercase().orEmpty()
-                val value = node.text?.toString()?.trim().orEmpty()
-                val isEditor = node.isEditable || cls.contains("EditText", ignoreCase = true)
-
-                if (isEditor && value.length <= 10_000 && !isHintText(value)) {
-                    if (value.length > best.length) best = value
-                    val looksLikeComposer = listOf(
-                        "entry", "input", "message", "chat_input", "conversation"
-                    ).any { id.contains(it) }
-                    if (looksLikeComposer && value.length >= bestById.length) bestById = value
-                }
-
-                for (i in 0 until node.childCount) {
-                    node.getChild(i)?.let { stack.add(it) }
-                }
-            }
-            return bestById.ifBlank { best }
-        } catch (_: Exception) {
-            return ""
-        }
-    }
-
-    /** قراءة اسم صاحب المحادثة الحقيقي وتجاهل أي @username أو حالات الاتصال تماماً */
     private fun readChatName(): String {
         try {
             val root = rootInActiveWindow ?: return ""
@@ -288,18 +256,17 @@ class UrlAccessibilityService : AccessibilityService() {
                 n++
                 val id = node.viewIdResourceName?.lowercase() ?: ""
                 val cls = node.className?.toString() ?: ""
-                val txt = node.text?.toString()?.trim() ?: ""
+                val txt = cleanText(node.text?.toString() ?: "")
                 if (txt.isNotBlank() && txt.length <= 60 && cls.contains("TextView") &&
                     CHAT_NAME_ID_HINTS.any { id.contains(it) }
                 ) {
                     if (!txt.startsWith("@") &&
-                        !txt.contains("@") &&
+                        !isHintOrNoise(txt) &&
                         !txt.contains("متصل", true) &&
                         !txt.contains("online", true) &&
                         !txt.contains("يكتب", true) &&
                         !txt.contains("typing", true) &&
-                        !txt.contains("آخر ظهور", true) &&
-                        !txt.contains("انقر هنا", true)
+                        !txt.contains("آخر ظهور", true)
                     ) {
                         return txt
                     }
@@ -309,14 +276,11 @@ class UrlAccessibilityService : AccessibilityService() {
         } catch (_: Exception) {}
         return ""
     }
-
     private fun whatsAppName(pkg: String): String = when (pkg.lowercase()) {
         "com.whatsapp" -> "WhatsApp"
         "com.whatsapp.w4b" -> "WhatsApp Business"
         else -> if (pkg.contains("gb", true)) "GBWhatsApp" else "WhatsApp"
     }
-
-    // ---------- رصد محتوى فيسبوك ----------
 
     private fun handleFacebookEvent(pkg: String, event: AccessibilityEvent) {
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
@@ -390,11 +354,12 @@ class UrlAccessibilityService : AccessibilityService() {
                 val node = stack.removeFirst()
                 scanned++
                 val cls = node.className?.toString().orEmpty()
-                val txt = node.text?.toString()?.trim().orEmpty()
+                val txt = cleanText(node.text?.toString().orEmpty())
                 if (txt.length in 3..80 && cls.contains("TextView") &&
                     !FB_NAV_LABELS.any { txt.equals(it, ignoreCase = true) } &&
                     !txt.contains(":") &&
-                    !txt.matches(Regex(".*\d+.*"))) {
+                    !txt.any { it.isDigit() }
+                ) {
                     heading = txt
                 }
                 for (i in 0 until node.childCount) node.getChild(i)?.let { stack.add(it) }
@@ -426,16 +391,14 @@ class UrlAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {}
 
-    // ---------- البحث داخل التطبيقات ----------
-
     private fun handleInAppSearch(pkg: String, event: AccessibilityEvent) {
         if (event.eventType != AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) return
         val src = event.source ?: return
         if (!src.isEditable) return
         val id = src.viewIdResourceName?.lowercase() ?: ""
         if (!id.contains("search")) return
-        val txt = (src.text?.toString() ?: event.text?.joinToString("") ?: "").trim()
-        if (txt.length < 2 || txt.length > 120 || isHintText(txt)) return
+        val txt = cleanText(src.text?.toString() ?: event.text?.joinToString("") ?: "")
+        if (txt.length < 2 || txt.length > 120 || isHintOrNoise(txt)) return
         val now = System.currentTimeMillis()
         if (txt == lastSearchText && now - lastSearchAt < 30_000) return
         lastSearchText = txt
@@ -473,20 +436,23 @@ class UrlAccessibilityService : AccessibilityService() {
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
-
     private fun doCapture() {
         val pkg = rootInActiveWindow?.packageName?.toString() ?: return
         if (!Config.isBrowser(pkg)) return
 
         val incognito = windowHasIncognitoHint(pkg)
-        val addressText = readAddressBar(pkg, rootInActiveWindow ?: return) ?: return
-        val trimmed = addressText.trim()
-        if (trimmed.isEmpty() || trimmed.length > 2000 || isHintText(trimmed)) return
+        var addressText = readAddressBar(pkg, rootInActiveWindow ?: return)
+        if (addressText.isNullOrBlank() && pkg.contains("googlequicksearchbox") &&
+            System.currentTimeMillis() - lastSearchAt < 10_000L
+        ) {
+            addressText = lastSearchText
+        }
+        val trimmed = cleanText(addressText ?: "")
+        if (trimmed.isEmpty() || trimmed.length > 2000) return
+        if (trimmed.contains("googlequicksearchbox") || trimmed.startsWith("com.")) return
 
-        // تجاهل أسماء الحزم التقنية أو النصوص التلميحية لشريط جوجل
         val lowered = trimmed.lowercase()
         if (NOISE_PREFIXES.any { lowered.startsWith(it) }) return
-        if (lowered.contains("googlequicksearchbox") || lowered == "بحث" || lowered == "search" || lowered == "ابحث هنا" || lowered == "search or type url") return
 
         val sameAsLast = trimmed == lastUrl
         if (sameAsLast && System.currentTimeMillis() - lastAt < 60_000) return
@@ -495,7 +461,7 @@ class UrlAccessibilityService : AccessibilityService() {
         lastUrl = trimmed
         lastAt = now
 
-        val isUrl = lowered.startsWith("http") || Regex("^[\w-]+(\.[\w-]+)+.*").matches(trimmed)
+        val isUrl = isLooksLikeUrl(trimmed)
         val json = JSONObject().put("packageName", pkg).put("app", browserName(pkg))
         if (incognito) json.put("incognito", true)
 
@@ -524,45 +490,52 @@ class UrlAccessibilityService : AccessibilityService() {
         EventStore.addEvent(applicationContext, json)
     }
 
-    /** يقرأ نص شريط العنوان أو حقل البحث في ويدجت جوجل */
+    private fun isLooksLikeUrl(text: String): Boolean {
+        val lower = text.lowercase()
+        if (lower.startsWith("http://") || lower.startsWith("https://")) return true
+        if (text.contains(' ') || !text.contains('.')) return false
+        val parts = text.split('.')
+        return parts.size >= 2 && parts[0].isNotBlank() && parts[1].length >= 2
+    }
+
     private fun readAddressBar(pkg: String, root: AccessibilityNodeInfo): String? {
         val stack = ArrayDeque<AccessibilityNodeInfo>()
         stack.add(root)
         var scanned = 0
         var bestById: String? = null
         var bestGenericUrl: String? = null
-        var bestGoogleEdit: String? = null
-
-        val isGoogleWidget = pkg.contains("googlequicksearchbox")
+        var bestEditText: String? = null
 
         while (stack.isNotEmpty() && scanned < 400) {
             val node = stack.removeFirst()
             scanned++
-            val text = node.text?.toString()?.trim()
+            val text = cleanText(node.text?.toString() ?: "")
             val viewId = node.viewIdResourceName?.lowercase() ?: ""
 
-            if (!text.isNullOrBlank() && text.length <= 2000 && !isHintText(text)) {
-                val looksAddress = ADDRESS_ID_HINTS.any { viewId.contains(it) && !viewId.contains("icon") && !viewId.contains("clear") }
-                val looksUrl = Regex("^[\w-]+(\.[\w-]+)+.*").matches(text) || text.startsWith("http", true)
-                val isEditText = node.className?.toString()?.contains("EditText") == true
+            if (text.isNotBlank() && text.length <= 2000 && !isHintOrNoise(text)) {
+                val looksAddress = ADDRESS_ID_HINTS.any {
+                    viewId.contains(it) && !viewId.contains("icon") && !viewId.contains("clear")
+                }
+                val looksUrl = isLooksLikeUrl(text)
+                val isEditText = node.isEditable || node.className?.toString()?.contains("EditText") == true
 
                 if (looksAddress) {
                     if (bestById == null || (isEditText && bestById != null)) bestById = text
                 } else if (looksUrl && bestGenericUrl == null) {
                     bestGenericUrl = text
-                } else if (isGoogleWidget && (isEditText || node.isEditable) && text.length in 2..120) {
-                    bestGoogleEdit = text
+                } else if (isEditText && pkg.contains("googlequicksearchbox") && bestEditText == null) {
+                    bestEditText = text
                 }
             }
 
-            if (node.isEditable && !text.isNullOrBlank() && bestById == null && looksLikeAddressField(node)) {
+            if (node.isEditable && text.isNotBlank() && !isHintOrNoise(text) && bestById == null && looksLikeAddressField(node)) {
                 bestById = text
             }
             for (i in 0 until node.childCount) {
                 node.getChild(i)?.let { stack.add(it) }
             }
         }
-        return bestById ?: bestGoogleEdit ?: bestGenericUrl
+        return bestById ?: bestGenericUrl ?: bestEditText
     }
 
     private fun looksLikeAddressField(node: AccessibilityNodeInfo): Boolean {
